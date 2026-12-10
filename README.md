@@ -144,6 +144,8 @@ drift: duration, credit_amount. Check the source data, then retrain.
 
 Every action in the workflow is pinned to a full commit SHA, because a tag can be moved to other code: that is how `tj-actions/changed-files` (March 2025) and `aquasecurity/trivy-action` (March 2026) leaked secrets from thousands of pipelines. Checkouts do not keep the token, each job gets only the permissions it needs, and `make lint` runs [zizmor](https://docs.zizmor.sh) to keep it that way. Base images are pinned by digest. Dependabot proposes updates to the actions, `uv.lock` and the base image every week, but only for releases at least 7 days old.
 
+When the image is built, its runtime stage installs Debian's security updates, so a fix that Debian has already published does not wait for a new upstream `python` image. Two builds of the same commit can therefore differ, and the SBOM and the signed provenance record what shipped. [SECURITY.md](SECURITY.md) sets out the policy, and [decision record 0001](docs/decisions/0001-apply-debian-security-updates-at-image-build.md) gives the reasons.
+
 The image on GitHub Container Registry carries a [SLSA](https://slsa.dev) build provenance attestation and a CycloneDX SBOM, both signed through Sigstore. Anyone can check that an image was built by this workflow from this repository:
 
 ```bash
