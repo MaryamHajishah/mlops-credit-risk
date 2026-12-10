@@ -1,5 +1,6 @@
 # Serving image: the API, its locked dependencies and one exported model. No training code runs here.
-# Base images are pinned by digest, so a rebuild gets the same bytes. Dependabot proposes new digests.
+# Base images are pinned by digest. The runtime stage then applies Debian security updates, so a rebuild
+# can differ: the SBOM and the signed provenance record what shipped. Dependabot proposes new digests.
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f /uv /usr/local/bin/uv
 WORKDIR /app
@@ -10,6 +11,8 @@ COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+# Apply Debian security updates at build: docs/decisions/0001-apply-debian-security-updates-at-image-build.md
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 1000 --create-home app
 WORKDIR /app
 COPY --from=build /app/.venv ./.venv
