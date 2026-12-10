@@ -1,33 +1,42 @@
-"""Data checks that run before training. A failed check stops the pipeline."""
-import pandas as pd
+"""Checks the data against the contract in schema.py before training. Any failure stops the run."""
 
-from .data import CATEGORICAL, NUMERIC, TARGET
+import pandas as pd
+import pandera.pandas as pa
+from pandera.errors import SchemaErrors
+
+from .schema import CATEGORICAL, NEGATIVE, NUMERIC, POSITIVE, TARGET
+
+MIN_ROWS = 200
 
 
 class DataValidationError(ValueError):
     pass
 
 
-def validate(df: pd.DataFrame, positive_label: str = "bad") -> dict:
-    problems = []
-    missing = [c for c in NUMERIC + CATEGORICAL + [TARGET] if c not in df.columns]
-    if missing:
-        raise DataValidationError(f"missing columns: {missing}")
-    if len(df) < 100:
-        problems.append(f"too few rows: {len(df)}")
-    nulls = df[NUMERIC + CATEGORICAL + [TARGET]].isna().sum()
-    if nulls.any():
-        problems.append(f"null values: {nulls[nulls > 0].to_dict()}")
-    for col in NUMERIC:
-        if not pd.api.types.is_numeric_dtype(df[col]):
-            problems.append(f"{col} is not numeric")
-        elif (df[col] < 0).any():
-            problems.append(f"{col} has negative values")
-    if not df["age"].between(18, 100).all():
-        problems.append("age outside 18 to 100")
-    labels = set(df[TARGET].unique())
-    if positive_label not in labels or len(labels) != 2:
-        problems.append(f"target must be binary and contain '{positive_label}', got {labels}")
-    if problems:
-        raise DataValidationError("; ".join(problems))
-    return {"rows": len(df), "positive_rate": float((df[TARGET] == positive_label).mean())}
+def contract() -> pa.DataFrameSchema:
+    columns = {c: pa.Column(float, pa.Check.in_range(lo, hi)) for c, (lo, hi) in NUMERIC.items()}
+    columns |= {c: pa.Column(str, pa.Check.isin(levels)) for c, levels in CATEGORICAL.items()}
+    columns[TARGET] = pa.Column(str, pa.Check.isin([POSITIVE, NEGATIVE]))
+    return pa.DataFrameSchema(
+        columns,
+        strict=True,  # an extra column is a problem too
+        checks=[
+            pa.Check(lambda df: len(df) >= MIN_ROWS, name="enough_rows"),
+            pa.Check(lambda df: 0.05 <= (df[TARGET] == POSITIVE).mean() <= 0.60, name="plausible_bad_rate"),
+            pa.Check(lambda df: not df.duplicated().any(), name="no_duplicate_rows"),
+        ],
+    )
+
+
+def validate(df: pd.DataFrame) -> dict:
+    """Return basic stats, or raise with every failed check at once."""
+    try:
+        contract().validate(df, lazy=True)
+    except SchemaErrors as exc:
+        failures = exc.failure_cases
+        summary = []
+        for (column, check), rows in failures.groupby(["column", "check"], dropna=False):
+            examples = ", ".join(sorted(rows["failure_case"].astype(str).unique())[:3])
+            summary.append(f"{'dataset' if pd.isna(column) else column}: {check} ({examples})")
+        raise DataValidationError("; ".join(summary)) from exc
+    return {"rows": len(df), "bad_rate": float((df[TARGET] == POSITIVE).mean())}

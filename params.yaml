@@ -1,20 +1,28 @@
-# Training and promotion settings. Change these, rerun `make train`, and compare runs in the MLflow UI.
+# Every setting that changes a training run.
 data:
   path: data/credit.csv
-  target: class
-  positive_label: bad
+  sha256: 5b4ad86621abd08b4b0062b196dd8584fceb020af0f4d20b6cc7bd26831d2b32   # the run stops on any other data
   test_size: 0.2
   random_state: 42
+
+features:
+  exclude: [personal_status, age, foreign_worker]   # protected attributes: audited, never trained on
+
 model:
-  type: logistic_regression   # gradient_boosting | logistic_regression
-  gradient_boosting:
-    n_estimators: 200
-    learning_rate: 0.05
-    max_depth: 3
-  logistic_regression:
-    C: 1.0
-    max_iter: 1000
+  type: logistic_regression   # baseline | logistic_regression | gradient_boosting
+  logistic_regression: {C: 1.0, max_iter: 1000}
+  gradient_boosting: {n_estimators: 200, learning_rate: 0.05, max_depth: 3}
+
+costs:                        # the cost matrix published with the dataset
+  false_approve: 5            # approving an applicant who defaults
+  false_review: 1             # sending a good applicant to review
+
+gates:                        # a model that fails any gate is logged but never registered
+  min_roc_auc: 0.70           # it ranks applicants better than this
+  min_brier_skill: 0.10       # its probabilities beat always predicting the base rate
+                              # it must also cost less than approving everyone and reviewing everyone
+
 promotion:
   registered_model: credit-risk
-  min_roc_auc: 0.70          # quality gate: never register a model below this
   alias: champion
+  min_confidence: 0.90        # bootstrap confidence that the challenger costs less than the champion

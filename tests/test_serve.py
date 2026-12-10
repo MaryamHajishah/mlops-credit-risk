@@ -1,28 +1,142 @@
-import importlib
+import json
 
+import mlflow
+import pytest
 from fastapi.testclient import TestClient
+from mlflow.exceptions import MlflowException
 
+import credit_risk.serve as serve
+from credit_risk.export import export
+from credit_risk.schema import PROTECTED
 from credit_risk.train import run
-from conftest import synthetic_frame
+
+RISKY = serve.EXAMPLE | {"duration": 72, "checking_status": "<0"}
+SAFE = serve.EXAMPLE | {"duration": 4, "checking_status": "no checking"}
 
 
-def test_predict_uses_champion(workspace, monkeypatch):
-    run(str(workspace))
-    monkeypatch.setenv("MODEL_URI", "models:/credit-risk@champion")
-    import credit_risk.serve as serve
-    importlib.reload(serve)
-    client = TestClient(serve.app)
-
-    assert client.get("/health").status_code == 200
-    applicant = synthetic_frame(1).drop(columns=["class"]).iloc[0].to_dict()
-    body = client.post("/predict", json=applicant).json()
-    assert 0 <= body["default_probability"] <= 1
-    assert body["decision"] in {"approve", "review"}
+@pytest.fixture
+def api(workspace, monkeypatch):
+    """The app with a fresh model store. refresh_seconds=0 checks the alias on every request."""
+    serve.recent_scores.clear()
+    monkeypatch.setattr(serve, "store", serve.ModelStore("models:/credit-risk@champion", 0))
+    return TestClient(serve.app)
 
 
-def test_invalid_input_is_rejected(workspace, monkeypatch):
-    import credit_risk.serve as serve
-    client = TestClient(serve.app)
-    applicant = synthetic_frame(1).drop(columns=["class"]).iloc[0].to_dict()
-    applicant["age"] = 5
-    assert client.post("/predict", json=applicant).status_code == 422
+def test_predict(api, workspace):
+    run(workspace)
+    risky, safe = (api.post("/predict", json=body).json() for body in (RISKY, SAFE))
+    assert risky["default_probability"] > 0.8 and risky["decision"] == "review"
+    assert safe["default_probability"] < 0.1 and safe["decision"] == "approve"
+    assert risky["model_version"] == "1" and risky["threshold"] == pytest.approx(1 / 6, abs=1e-4)
+    assert risky["request_id"] != safe["request_id"]
+
+
+def test_the_decision_uses_the_threshold_stored_with_the_model(api, workspace, edit):
+    edit("costs", {"false_approve": 1, "false_review": 9})  # threshold 0.9
+    edit("gates", {"min_roc_auc": 0.5, "min_brier_skill": 0.0})
+    run(workspace)
+    body = api.post("/predict", json=serve.EXAMPLE | {"duration": 40, "checking_status": "<0"}).json()
+    assert body["threshold"] == 0.9
+    assert (body["decision"] == "review") == (body["default_probability"] >= 0.9)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"purpose": "banana"},  # unknown category
+        {"duration": 0},  # out of range
+        {"installment_commitment": 999},
+        {"age": 30},  # protected attribute, not accepted
+        {"personal_status": "male single"},
+        {"housing": None},
+    ],
+)
+def test_invalid_input_is_rejected(api, change):
+    assert api.post("/predict", json=serve.EXAMPLE | change).status_code == 422
+
+
+def test_the_error_names_the_field_but_does_not_echo_the_value(api):
+    response = api.post("/predict", json=serve.EXAMPLE | {"purpose": "banana"})
+    assert response.json()["detail"][0]["field"] == "purpose" and "'banana'" not in response.text
+
+
+def test_missing_field_and_infinity_are_rejected(api):
+    body = {k: v for k, v in serve.EXAMPLE.items() if k != "duration"}
+    assert api.post("/predict", json=body).status_code == 422
+    raw = json.dumps(serve.EXAMPLE | {"credit_amount": float("inf")})
+    response = api.post("/predict", content=raw, headers={"content-type": "application/json"})
+    assert response.status_code == 422
+
+
+def test_without_a_model_the_process_is_alive_but_not_ready(api):
+    assert api.get("/health").status_code == 200
+    assert api.get("/ready").status_code == 503
+    response = api.post("/predict", json=serve.EXAMPLE)
+    assert response.status_code == 503 and response.json() == {"detail": "model not available"}
+
+
+def test_a_new_champion_is_served_without_a_restart(api, workspace, edit):
+    edit("features.exclude", [*PROTECTED, "checking_status"])
+    edit("gates.min_brier_skill", 0.0)
+    run(workspace)
+    assert api.get("/ready").json()["model_version"] == "1"
+    edit("features.exclude", list(PROTECTED))
+    assert run(workspace)["promoted"]
+    assert api.post("/predict", json=SAFE).json()["model_version"] == "2"
+
+
+def test_the_current_model_keeps_serving_when_the_registry_is_down(api, workspace, monkeypatch):
+    run(workspace)
+    assert api.get("/ready").json()["model_version"] == "1"
+
+    def broken(*_, **__):
+        raise MlflowException("registry is down")
+
+    monkeypatch.setattr(serve.MlflowClient, "get_model_version_by_alias", broken)
+    before = serve.REFRESH_ERRORS._value.get()
+    assert api.post("/predict", json=SAFE).status_code == 200
+    assert serve.REFRESH_ERRORS._value.get() == before + 1
+
+
+def test_a_model_that_needs_protected_attributes_is_not_served(api, workspace, monkeypatch):
+    run(workspace)
+    monkeypatch.setattr(serve, "model_metadata", lambda _: {"features": ["duration", "age"]})
+    assert api.get("/ready").status_code == 503
+
+
+def test_a_pickled_model_is_not_served(api, workspace, monkeypatch):
+    run(workspace)
+    monkeypatch.setattr(serve, "flavor", lambda _: {"serialization_format": "cloudpickle"})
+    assert api.get("/ready").status_code == 503
+
+
+def test_a_full_disk_does_not_stop_predictions(api, workspace, tmp_path, monkeypatch):
+    run(workspace)
+    monkeypatch.setattr(serve, "PREDICTION_LOG", str(tmp_path / "missing" / "predictions.jsonl"))
+    before = serve.LOG_ERRORS._value.get()
+    assert api.post("/predict", json=SAFE).status_code == 200
+    assert serve.LOG_ERRORS._value.get() == before + 1
+
+
+def test_an_exported_model_is_served_without_a_registry(workspace, tmp_path, monkeypatch):
+    run(workspace)
+    export(dst=tmp_path / "model")
+    mlflow.set_tracking_uri("sqlite:////nonexistent/mlflow.db")  # any call to a store fails
+    monkeypatch.setattr(serve, "store", serve.ModelStore(str(tmp_path / "model"), 0))
+    assert TestClient(serve.app).post("/predict", json=SAFE).json()["model_version"] == "1"
+
+
+def test_metrics_and_prediction_log(api, workspace, tmp_path, monkeypatch):
+    run(workspace)
+    log = tmp_path / "predictions.jsonl"
+    monkeypatch.setattr(serve, "PREDICTION_LOG", str(log))
+    for _ in range(serve.MIN_ROWS):
+        api.post("/predict", json=RISKY)
+    text = api.get("/metrics").text
+    assert 'credit_risk_predictions_total{decision="review",model_version="1"}' in text
+    assert 'credit_risk_model_info{model_version="1"} 1.0' in text
+    assert serve.SCORE_PSI._value.get() > 0.25  # every applicant is risky, which is drift
+    lines = log.read_text().splitlines()
+    assert len(lines) == serve.MIN_ROWS
+    record = json.loads(lines[0])
+    assert record["features"]["duration"] == 72 and record["model_version"] == "1"

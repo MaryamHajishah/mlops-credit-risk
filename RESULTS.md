@@ -1,51 +1,103 @@
 # Results
 
-What was actually run, and what it produced. Runs were made on 17 Nov 2026.
+Measured on 29 Nov 2026 on a CPU laptop (Intel Core i7-10510U): Python 3.12.16, MLflow 3.18.0,
+scikit-learn 1.7.2, pandas 2.3.3, pandera 0.36.0, FastAPI 0.165.0. The exact environment is in `uv.lock`.
+Data: OpenML `credit-g`, 1,000 rows, 30% bad, held-out 20% (200 rows, stratified, seed 42).
 
-## Environment
+## Training and promotion (`make pipeline`)
 
-- CPU laptop (Intel Core i7-10510U), no GPU
-- Python 3.10.12, mlflow 2.16.2, scikit-learn 1.7.2, SQLAlchemy 2.0.58
-- MLflow backend: local SQLite (`mlflow.db`) with artifacts in `mlruns/`
-- Data: OpenML `credit-g`, 1,000 rows, 30% labelled `bad`
-- Metrics are on the held-out 20% test split (stratified, `random_state` 42). Threshold 0.5 for F1, precision and recall.
-
-## Training runs
-
-Quality gate: `min_roc_auc` 0.70. Promotion needs a strictly higher ROC AUC than the current champion.
-
-| Run | Model | ROC AUC | F1 | Precision | Recall | Registered | Promoted |
+| Candidate | ROC AUC | PR AUC | Brier skill | Precision | Recall | Cost per applicant | Outcome |
 |---|---|---|---|---|---|---|---|
-| 1 | gradient boosting (200 trees, lr 0.05, depth 3) | 0.794 | 0.623 | 0.717 | 0.550 | v1 | yes |
-| 2 | gradient boosting, same params | 0.794 | 0.623 | 0.717 | 0.550 | v2 | no, tie with v1 |
-| 3 | logistic regression (C 1.0) | 0.804 | 0.593 | 0.667 | 0.533 | v3 | yes |
+| Baseline (base rate) | 0.500 | 0.300 | 0.000 | 0.300 | 1.000 | 0.700 | rejected by three gates |
+| Logistic regression | 0.799 | 0.645 | 0.254 | 0.409 | 0.867 | 0.575 | registered, promoted |
+| Gradient boosting | 0.786 | 0.622 | 0.243 | 0.420 | 0.833 | 0.595 | registered, refused: confidence 0.37, 0.90 needed |
 
-Champion after the three runs: `credit-risk` version 3 (logistic regression, ROC AUC 0.804).
+Precision and recall are at the 1/6 threshold. Doing without a model costs 0.700 (review everyone).
 
-Run 2 shows the promotion rule working: the same model scored the same, so the alias stayed on v1.
-Run 3 has a higher ROC AUC but lower F1 than run 1. Promotion uses ROC AUC only.
+Training the champion's configuration a second time gives a saving of 0.000 and a confidence of 0.00, so
+the alias does not move.
 
-## API check
+## Decision policies (`make audit`)
 
-`make serve`, then `POST /predict` with the first row of `data/credit.csv` (all 20 features, `class` removed):
+On the 200 held-out rows:
 
-```json
-{"default_probability": 0.0377, "decision": "approve"}
-```
+| Policy | Cost per applicant | Approved | Bad applicants approved |
+|---|---|---|---|
+| Approve everyone | 1.500 | 100% | 60 of 60 |
+| Review everyone | 0.700 | 0% | 0 of 60 |
+| Logistic regression at 0.50 | 0.755 | 75.5% | 27 of 60 |
+| Logistic regression at 1/6 | 0.575 | 36.5% | 8 of 60 |
 
-The same request with `"age": 5` returns HTTP 422, because the schema accepts ages 18 to 100.
+Over 50 random splits of the same size:
 
-## Docker image
+| | |
+|---|---|
+| Mean cost at 0.50 / at 1/6 / review everyone | 0.885 / 0.552 / 0.700 |
+| 1/6 cheaper than 0.50 | 50 of 50 |
+| 0.50 worse than reviewing everyone | 49 of 50 |
+| 1/6 cheaper than reviewing everyone | 46 of 50 |
+| ROC AUC, logistic regression minus gradient boosting | +0.001 (sd 0.019), higher in 25 of 50 |
 
-Built locally from `Dockerfile` (`python:3.11-slim`, about 940 MB). It was run with the project folder
-mounted and `MLFLOW_TRACKING_URI=sqlite:///mlflow.db`. `/health` returned 200 and the same request
-returned the same response as above.
+The splits overlap, so these counts describe stability and are not a significance test.
 
-The first build failed to load the model: a fresh install pulled SQLAlchemy 2.1, which mlflow 2.16.2
-cannot import. `requirements.txt` now pins `sqlalchemy<2.1`.
+## Protected attributes (`make audit`)
+
+| | All 20 columns | Without sex/marital status, age, foreign worker |
+|---|---|---|
+| Hold-out ROC AUC | 0.804 | 0.799 |
+| 5x5 cross-validated ROC AUC | 0.786 (sd 0.026) | 0.782 (sd 0.025) |
+| Approval rate, female / male | 0.355 / 0.448 | 0.403 / 0.400 |
+| Approval rate, under 26 / 26 and over | 0.253 / 0.458 | 0.284 / 0.428 |
+
+## Image and Kubernetes
+
+| Check | Result |
+|---|---|
+| Image size | 561 MB (the first version was 936 MB) |
+| `make smoke` on the image alone, no registry and no mount | ready, scores the example at 0.0516 (`approve`), three invalid requests get 422, `/metrics` answers |
+| Runs as | user 1000; training packages such as pandera are not in the image |
+| `deploy/k8s.yaml` on kind | rollout of 2 replicas completed, the same checks pass through the Service |
+| Read-only root file system | writing to `/app` fails with `Read-only file system` |
+
+## Drift
+
+400 applicants sent to the running API, then `python -m credit_risk.monitor` on its prediction log:
+
+| Traffic | Highest PSI | Exit code |
+|---|---|---|
+| Sampled from the same dataset | score 0.028, employment 0.013 | 0 |
+| Loan amounts x1.8, durations +12 months | duration 2.313, credit_amount 0.550, score 0.235 | 1 |
+
+Most of the first sample is training data, so it only shows that the check stays quiet when nothing changed.
+The live gauge on `/metrics` read 0.026 after the same traffic.
+
+## First version compared with this one
+
+The first version (17 Nov 2026) promoted a logistic regression with a ROC AUC of 0.804 at a 0.50
+threshold. Reviewing it turned up these problems, all fixed here and covered by tests:
+
+| Problem | Evidence | Now |
+|---|---|---|
+| The released decisions cost more than no model | 0.78 per applicant, 0.70 for reviewing everyone | cost gate, threshold from the cost matrix |
+| Promotion on noise | 0.804 against 0.794, bootstrap interval of the difference -0.04 to +0.05 | paired bootstrap on cost, 0.90 confidence |
+| A registry error promoted any model | `except Exception: best = -1` | errors stop the run |
+| The champion was compared by a stored metric | a worse model won on another split | the champion is scored again on the same rows |
+| Missing categories passed validation | an empty cell became the text `nan` | checked before any conversion |
+| The API accepted any text as a category | `purpose: banana` was approved | 422 |
+| The image contained no model | `/health` returned 503 | the champion is inside, CI runs the image |
+| A test that could not fail | it changed a model that was not in use | the settings under test are set in the test |
+
+## Upgrading the first version's registry
+
+On a copy of the first version's `mlflow.db` (versions 1 to 3), after `mlflow db upgrade`:
+
+| Version | Model | Outcome |
+|---|---|---|
+| 4 | logistic regression, 1/6 threshold, no protected attributes | beats champion v3: saves 0.205 per applicant, confidence 0.97, promoted |
+| 5 | gradient boosting | does not beat champion v4: confidence 0.37 |
 
 ## Not run
 
-- A remote MLflow tracking server (only the local SQLite backend was used)
-- Kubernetes or any other cluster deployment
-- Drift monitoring and scheduled retraining
+- A remote MLflow tracking server: the registry is a local SQLite file.
+- A cloud or multi-node Kubernetes cluster: only a local kind cluster with one node.
+- Automatic retraining.

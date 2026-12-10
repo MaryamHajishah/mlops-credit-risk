@@ -1,8 +1,12 @@
 __pycache__/
 .venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
 mlruns/
 mlartifacts/
-mlflow.db
+mlflow.db*
+*.backup.db
 data/*.csv
-train.log
-.pytest_cache/
+dist/
+predictions.jsonl

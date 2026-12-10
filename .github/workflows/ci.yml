@@ -4,30 +4,78 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MLFLOW_TRACKING_URI: sqlite:///mlflow.db
+  MLFLOW_DISABLE_AGENT_HINT: "1"
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.11", cache: pip}
-      - run: pip install -r requirements.txt
-      - name: Unit and pipeline tests (synthetic data, local MLflow backend)
-        run: pytest -q
-      - name: Train on the real dataset and enforce the quality gate
-        env:
-          MLFLOW_TRACKING_URI: sqlite:///mlflow.db
-          PYTHONPATH: src
-        run: |
-          python -m credit_risk.data
-          python -m credit_risk.train | tee train.log
-          grep -q "'registered': True" train.log
-      - uses: actions/upload-artifact@v4
-        with: {name: training-log, path: train.log}
+      - uses: astral-sh/setup-uv@v6
+        with: {enable-cache: true}
+      - run: uv sync --locked --all-extras
+      - run: make lint
+      - run: uv run pytest -q --cov=credit_risk --cov-report=term --cov-fail-under=85
 
-  image:
+  train:
     needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t credit-risk-api:${{ github.sha }} .
+      - uses: astral-sh/setup-uv@v6
+        with: {enable-cache: true}
+      - run: uv sync --locked --all-extras
+      - name: Train three candidates on the real dataset and promote one
+        run: make data pipeline export
+      - name: Report
+        run: |
+          uv run python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          print("| model | ROC AUC | Brier skill | cost per applicant | registered | promoted | decision |")
+          print("|---|---|---|---|---|---|---|")
+          for line in open("dist/runs.jsonl"):
+              r = json.loads(line)
+              print(f"| {r['model']} | {r['roc_auc']:.3f} | {r['brier_skill']:.3f} | {r['cost']:.3f} "
+                    f"| {r['registered']} | {r['promoted']} | {r['reason']} |")
+          PY
+      - uses: actions/upload-artifact@v4
+        with: {name: champion, path: dist/, if-no-files-found: error}
+
+  image:
+    needs: train
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: champion, path: dist/}
+      - run: docker build -t credit-risk-api:local .
+      - name: Run the image and check it from outside
+        run: make smoke
+      - name: Deploy to a Kubernetes cluster (kind) and check it from outside
+        run: |
+          make kind
+          kubectl --context kind-credit-risk port-forward service/credit-risk 8002:80 &
+          python3 scripts/smoke.py http://127.0.0.1:8002
+      - name: Publish
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in "$GITHUB_SHA" latest; do
+            docker tag credit-risk-api:local "$image:$tag"
+            docker push -q "$image:$tag"
+          done

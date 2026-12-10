@@ -1,17 +1,14 @@
-"""Download and load the German Credit dataset (OpenML 'credit-g', 1,000 loan applicants)."""
+"""Download, load and fingerprint the German Credit dataset (OpenML credit-g, 1,000 applicants)."""
+
+import hashlib
 from pathlib import Path
 
 import pandas as pd
 
-NUMERIC = ["duration", "credit_amount", "installment_commitment", "residence_since",
-           "age", "existing_credits", "num_dependents"]
-CATEGORICAL = ["checking_status", "credit_history", "purpose", "savings_status", "employment",
-               "personal_status", "other_parties", "property_magnitude", "other_payment_plans",
-               "housing", "job", "own_telephone", "foreign_worker"]
-TARGET = "class"
+from .schema import COLUMNS, NUMERIC, TARGET
 
 
-def download(path: str = "data/credit.csv") -> Path:
+def download(path: str | Path = "data/credit.csv") -> Path:
     from sklearn.datasets import fetch_openml
 
     frame = fetch_openml("credit-g", version=1, as_frame=True, parser="auto").frame
@@ -21,14 +18,22 @@ def download(path: str = "data/credit.csv") -> Path:
     return out
 
 
-def load(path: str) -> pd.DataFrame:
-    df = pd.read_csv(path)
-    for col in CATEGORICAL + [TARGET]:
-        df[col] = df[col].astype(str)
+def load(path: str | Path) -> pd.DataFrame:
+    """Read the CSV without hiding problems: an empty cell stays missing so validation can see it."""
+    df = pd.read_csv(path, dtype=str, keep_default_na=False, na_values=[""])
     for col in NUMERIC:
-        df[col] = df[col].astype(float)  # floats keep the model signature valid if a value is missing
+        if col in df:
+            df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
     return df
 
 
+def fingerprint(df: pd.DataFrame) -> str:
+    """SHA-256 of the parsed values, so formatting differences in the CSV do not matter."""
+    columns = [c for c in [*COLUMNS, TARGET] if c in df]
+    canonical = df[columns].to_csv(index=False, float_format="%.10g", lineterminator="\n")
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
 if __name__ == "__main__":
-    print(f"Saved {download()}")
+    saved = download()
+    print(f"Saved {saved}, sha256 {fingerprint(load(saved))}")

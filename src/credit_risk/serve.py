@@ -1,55 +1,250 @@
-"""HTTP service that serves the current champion model from the MLflow registry."""
-import os
-from functools import lru_cache
+"""HTTP API for the champion model."""
 
-import mlflow
+import json
+import logging
+import os
+import re
+import threading
+import time
+import uuid
+from collections import deque
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
 import pandas as pd
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from mlflow.models import Model
+from mlflow.tracking import MlflowClient
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+from pydantic import BaseModel, ConfigDict, Field, create_model
+
+from .monitor import MIN_ROWS, column_psi
+from .registry import LEGACY_THRESHOLD, load_pipeline, model_metadata
+from .schema import CATEGORICAL, FEATURES, NUMERIC
+
+log = logging.getLogger("credit_risk.serve")
 
 MODEL_URI = os.getenv("MODEL_URI", "models:/credit-risk@champion")
-app = FastAPI(title="credit-risk")
+REFRESH_SECONDS = float(os.getenv("MODEL_REFRESH_SECONDS", "60"))
+PREDICTION_LOG = os.getenv("PREDICTION_LOG")
+WINDOW = 1000  # latest scores used for the live drift gauge
+
+PREDICTIONS = Counter("credit_risk_predictions_total", "Predictions served", ["decision", "model_version"])
+LATENCY = Histogram("credit_risk_predict_seconds", "Time to score one applicant")
+SCORES = Histogram(
+    "credit_risk_score", "Predicted default probability", buckets=[i / 10 for i in range(1, 11)]
+)
+SCORE_PSI = Gauge("credit_risk_score_psi", f"PSI of the last {WINDOW} scores against training")
+MODEL_INFO = Gauge("credit_risk_model_info", "1 for the model version being served", ["model_version"])
+REFRESH_ERRORS = Counter("credit_risk_model_refresh_errors_total", "Failed checks for a new champion")
+LOG_ERRORS = Counter("credit_risk_prediction_log_errors_total", "Predictions that could not be logged")
+SCORE_PSI.set(float("nan"))  # unknown until there are enough scores
+
+recent_scores: deque[float] = deque(maxlen=WINDOW)
+_record_lock = threading.Lock()
 
 
-class Applicant(BaseModel):
-    checking_status: str
-    duration: float = Field(ge=0)
-    credit_history: str
-    purpose: str
-    credit_amount: float = Field(ge=0)
-    savings_status: str
-    employment: str
-    installment_commitment: float = Field(ge=0)
-    personal_status: str
-    other_parties: str
-    residence_since: float = Field(ge=0)
-    property_magnitude: str
-    age: float = Field(ge=18, le=100)
-    other_payment_plans: str
-    housing: str
-    existing_credits: float = Field(ge=0)
-    job: str
-    num_dependents: float = Field(ge=0)
-    own_telephone: str
-    foreign_worker: str
+def _number(bounds: tuple[float, float]) -> tuple:
+    return (float, Field(ge=bounds[0], le=bounds[1], allow_inf_nan=False))
 
 
-@lru_cache(maxsize=1)
-def model():
-    return mlflow.sklearn.load_model(MODEL_URI)
+EXAMPLE = {
+    "duration": 6,
+    "credit_amount": 1169,
+    "installment_commitment": 4,
+    "residence_since": 4,
+    "existing_credits": 2,
+    "num_dependents": 1,
+    "checking_status": "<0",
+    "credit_history": "critical/other existing credit",
+    "purpose": "radio/tv",
+    "savings_status": "no known savings",
+    "employment": ">=7",
+    "other_parties": "none",
+    "property_magnitude": "real estate",
+    "other_payment_plans": "none",
+    "housing": "own",
+    "job": "skilled",
+    "own_telephone": "yes",
+}
+
+# Built from the data contract. extra="forbid" also refuses the protected attributes.
+Applicant = create_model(
+    "Applicant",
+    __config__=ConfigDict(extra="forbid", json_schema_extra={"examples": [EXAMPLE]}),
+    **{c: _number(NUMERIC[c]) for c in NUMERIC if c in FEATURES},
+    **{c: (Literal[tuple(CATEGORICAL[c])], ...) for c in CATEGORICAL if c in FEATURES},
+)
+
+
+class Prediction(BaseModel):
+    request_id: str
+    default_probability: float
+    decision: Literal["approve", "review"]
+    threshold: float
+    model_version: str
+
+
+@dataclass(frozen=True)
+class LoadedModel:
+    version: str
+    pipeline: Any
+    threshold: float
+    features: list[str]
+    reference: dict
+
+
+def flavor(uri: str) -> dict:
+    return Model.load(uri).flavors.get("sklearn", {})
+
+
+def load_model(uri: str, version: str) -> LoadedModel:
+    meta = model_metadata(uri)
+    features = meta.get("features")
+    if not features or not set(features) <= set(FEATURES):
+        raise ValueError(f"model v{version} needs inputs this API does not collect")
+    if flavor(uri).get("serialization_format") != "skops":
+        raise ValueError(f"model v{version} is a pickle, which can run code when it is loaded")
+    return LoadedModel(
+        version=version,
+        pipeline=load_pipeline(uri),
+        threshold=meta.get("threshold", LEGACY_THRESHOLD),
+        features=features,
+        reference=meta.get("reference", {}),
+    )
+
+
+class ModelStore:
+    """Holds the served model and swaps it when the champion alias moves."""
+
+    def __init__(self, uri: str, refresh_seconds: float):
+        self.uri, self.refresh_seconds = uri, refresh_seconds
+        self._model: LoadedModel | None = None
+        self._next_check = 0.0
+        self._lock = threading.Lock()
+
+    def _current(self) -> tuple[str, str]:
+        """(version, uri to load) the store should be serving now."""
+        alias = re.fullmatch(r"models:/([^/@]+)@(.+)", self.uri)
+        if alias:
+            name = alias[1]
+            version = str(MlflowClient().get_model_version_by_alias(name, alias[2]).version)
+            return version, f"models:/{name}/{version}"
+        release = Path(self.uri) / "release.json"  # a model baked into the image
+        return (json.loads(release.read_text())["version"] if release.exists() else "local"), self.uri
+
+    def _refresh(self) -> None:
+        version, uri = self._current()
+        if self._model is None or version != self._model.version:
+            self._model = load_model(uri, version)
+            MODEL_INFO.clear()
+            MODEL_INFO.labels(version).set(1)
+            recent_scores.clear()  # scores of two models are not one distribution
+            SCORE_PSI.set(float("nan"))
+            log.info("serving model version %s", version)
+
+    def get(self) -> LoadedModel:
+        if self._model is None:
+            with self._lock:
+                if self._model is None:
+                    self._refresh()
+                    self._next_check = time.monotonic() + self.refresh_seconds
+        elif time.monotonic() >= self._next_check and self._lock.acquire(blocking=False):
+            try:
+                self._next_check = time.monotonic() + self.refresh_seconds
+                self._refresh()
+            except Exception:
+                REFRESH_ERRORS.inc()
+                log.exception("champion check failed, still serving version %s", self._model.version)
+            finally:
+                self._lock.release()
+        return self._model
+
+
+store = ModelStore(MODEL_URI, REFRESH_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    try:
+        store.get()  # load before the first request, but start anyway so /ready can report the problem
+    except Exception:
+        log.exception("no model at start-up")
+    yield
+
+
+app = FastAPI(title="credit-risk", version="0.2.0", lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_, exc: RequestValidationError):
+    """Name the field and the problem without echoing the value: it is personal data, and an infinite
+    number is not even valid JSON, which would turn this 422 into a 500."""
+    detail = [{"field": ".".join(map(str, e["loc"][1:])), "problem": e["msg"]} for e in exc.errors()]
+    return JSONResponse({"detail": detail}, status_code=422)
+
+
+def get_model() -> LoadedModel:
+    try:
+        return store.get()
+    except Exception as exc:
+        log.exception("model not available")
+        raise HTTPException(503, "model not available") from exc
 
 
 @app.get("/health")
-def health():
-    try:
-        model()
-        return {"status": "ok", "model_uri": MODEL_URI}
-    except Exception as exc:  # model registry not reachable or alias missing
-        raise HTTPException(503, f"model not loaded: {exc}")
+async def health():
+    """Liveness: the process answers."""
+    return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready():
+    """Readiness: a model is loaded and can score."""
+    return {"status": "ready", "model_version": get_model().version}
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.post("/predict")
-def predict(applicant: Applicant):
-    frame = pd.DataFrame([applicant.model_dump()])
-    risk = float(model().predict_proba(frame)[0, 1])
-    return {"default_probability": round(risk, 4), "decision": "review" if risk >= 0.5 else "approve"}
+def predict(applicant: Applicant) -> Prediction:
+    model = get_model()
+    with LATENCY.time():
+        frame = pd.DataFrame([applicant.model_dump()])[model.features]
+        probability = float(model.pipeline.predict_proba(frame)[0, 1])
+    prediction = Prediction(
+        request_id=str(uuid.uuid4()),
+        default_probability=round(probability, 4),
+        decision="review" if probability >= model.threshold else "approve",
+        threshold=round(model.threshold, 4),
+        model_version=model.version,
+    )
+    record(prediction, applicant.model_dump(), probability, model)
+    return prediction
+
+
+def record(prediction: Prediction, features: dict, probability: float, model: LoadedModel) -> None:
+    """Metrics for Prometheus, and one JSON line per prediction for the drift report."""
+    PREDICTIONS.labels(prediction.decision, prediction.model_version).inc()
+    SCORES.observe(probability)
+    with _record_lock:  # requests run in threads
+        recent_scores.append(probability)
+        window = list(recent_scores)
+        if PREDICTION_LOG:
+            line = {"time": datetime.now(UTC).isoformat(), **prediction.model_dump(), "features": features}
+            try:
+                with open(PREDICTION_LOG, "a") as f:
+                    f.write(json.dumps(line) + "\n")
+            except OSError:  # a full disk must not stop decisions, but it must be visible
+                LOG_ERRORS.inc()
+                log.exception("prediction %s was not logged", prediction.request_id)
+    if len(window) >= MIN_ROWS and "score" in model.reference:
+        SCORE_PSI.set(column_psi(model.reference["score"], window))
