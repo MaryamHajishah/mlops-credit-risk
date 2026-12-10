@@ -874,7 +874,7 @@ requires-dist = [
     { name = "mlflow", marker = "extra == 'train'", specifier = ">=3.1,<4" },
     { name = "mlflow-skinny", specifier = ">=3.1,<4" },
     { name = "pandas", specifier = ">=2.2,<3" },
-    { name = "pandera", extras = ["pandas"], marker = "extra == 'train'", specifier = ">=0.24" },
+    { name = "pandera", extras = ["pandas"], marker = "extra == 'train'", specifier = ">=0.36.0" },
     { name = "prometheus-client", specifier = ">=0.20" },
     { name = "pyyaml", marker = "extra == 'train'", specifier = ">=6.0" },
     { name = "scikit-learn", specifier = ">=1.7,<1.8" },

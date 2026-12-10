@@ -18,7 +18,7 @@ dependencies = [ # what the API needs, and all that goes into the image
 train = [
     "matplotlib>=3.9",
     "mlflow>=3.1,<4",
-    "pandera[pandas]>=0.24",
+    "pandera[pandas]>=0.36.0",
     "pyyaml>=6.0",
 ]
 
