@@ -18,8 +18,17 @@ updates:
       python-minor-and-patch:
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # pandas 3 failed the tests in PR #5; a decision record will settle the upgrade.
+      - dependency-name: pandas
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker # the base image digest in the Dockerfile
     directory: /
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
+    ignore:
+      # The interpreter moves only together with .python-version and uv.lock, by a decision record.
+      # Digest updates continue.
+      - dependency-name: python
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
