@@ -5,11 +5,11 @@ description = "Credit-risk model with cost-based gates, champion/challenger prom
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [ # what the API needs, and all that goes into the image
-    "fastapi>=0.115",
+    "fastapi>=0.165.1",
     "mlflow-skinny>=3.1,<4",
     "pandas>=2.2,<3",
     "prometheus-client>=0.20",
-    "scikit-learn>=1.7,<1.8", # a saved model is only safe to load with the minor version that wrote it
+    "scikit-learn>=1.9.1,<1.10", # a saved model is only safe to load with the minor version that wrote it
     "skops>=0.11", # model format that only loads the types we allow, unlike pickle
     "uvicorn>=0.30",
 ]
