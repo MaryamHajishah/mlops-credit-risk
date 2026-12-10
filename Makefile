@@ -1,4 +1,6 @@
 export MLFLOW_TRACKING_URI ?= sqlite:///mlflow.db
+export MLFLOW_DISABLE_TELEMETRY ?= true
+ZIZMOR ?= zizmor==1.33.1
 IMAGE ?= credit-risk-api:local
 RUNS  ?= dist/runs.jsonl
 
@@ -11,7 +13,7 @@ audit:     ; uv run python -W ignore -m credit_risk.audit         # cost, stabil
 ui:        ; uv run mlflow ui --backend-store-uri $(MLFLOW_TRACKING_URI)
 serve:     ; uv run uvicorn credit_risk.serve:app
 test:      ; uv run pytest -q
-lint:      ; uv run ruff check . && uv run ruff format --check .
+lint:      ; uv run ruff check . && uv run ruff format --check . && uvx $(ZIZMOR) --offline .github  # workflow security
 export:    ; uv run python -W ignore -m credit_risk.export        # champion -> dist/model
 
 pipeline:                                                         # three candidates, one champion

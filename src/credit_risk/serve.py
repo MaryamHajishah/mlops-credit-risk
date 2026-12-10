@@ -23,6 +23,7 @@ from mlflow.tracking import MlflowClient
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
+from .explain import reasons
 from .monitor import MIN_ROWS, column_psi
 from .registry import LEGACY_THRESHOLD, load_pipeline, model_metadata
 from .schema import CATEGORICAL, FEATURES, NUMERIC
@@ -82,12 +83,22 @@ Applicant = create_model(
 )
 
 
+class Reason(BaseModel):
+    feature: str
+    value: float | str
+    typical: float | str
+    effect: float = Field(description="How much lower the default probability is with the typical value")
+
+
 class Prediction(BaseModel):
     request_id: str
     default_probability: float
     decision: Literal["approve", "review"]
     threshold: float
     model_version: str
+    reasons: list[Reason] = Field(
+        description="Up to 3 answers that raise the risk most compared with a typical applicant"
+    )
 
 
 @dataclass(frozen=True)
@@ -97,6 +108,7 @@ class LoadedModel:
     threshold: float
     features: list[str]
     reference: dict
+    typical: dict  # empty for models trained before decision reasons existed
 
 
 def flavor(uri: str) -> dict:
@@ -116,6 +128,7 @@ def load_model(uri: str, version: str) -> LoadedModel:
         threshold=meta.get("threshold", LEGACY_THRESHOLD),
         features=features,
         reference=meta.get("reference", {}),
+        typical=meta.get("typical", {}),
     )
 
 
@@ -220,12 +233,14 @@ def predict(applicant: Applicant) -> Prediction:
     with LATENCY.time():
         frame = pd.DataFrame([applicant.model_dump()])[model.features]
         probability = float(model.pipeline.predict_proba(frame)[0, 1])
+        why = reasons(model.pipeline, frame, model.typical) if model.typical else []
     prediction = Prediction(
         request_id=str(uuid.uuid4()),
         default_probability=round(probability, 4),
         decision="review" if probability >= model.threshold else "approve",
         threshold=round(model.threshold, 4),
         model_version=model.version,
+        reasons=why,
     )
     record(prediction, applicant.model_dump(), probability, model)
     return prediction

@@ -22,6 +22,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from .config import Model, load_config
 from .data import fingerprint, load
 from .evaluate import cost_per_row, failed_gates, fairness_audit, metrics
+from .explain import typical_applicant
 from .monitor import build_reference
 from .registry import TRUSTED_TYPES, promote_if_better
 from .schema import CATEGORICAL, COLUMNS, NUMERIC, POSITIVE, TARGET
@@ -96,12 +97,17 @@ def run(params_path: str | Path = "params.yaml", model_type: str | None = None) 
         mlflow.log_metrics(scores)
         mlflow.log_table(audit, "fairness_audit.json")
 
-        # Everything serving needs travels inside the model: threshold, features, drift reference.
+        # Everything serving needs travels inside the model: threshold, features, drift reference, and
+        # the typical applicant that decision reasons are measured against.
         train_scores = pd.Series(model.predict_proba(X_train[features])[:, 1])
+        typical = typical_applicant(X_train[features])
         logged = mlflow.sklearn.log_model(
             model,
             name="model",
             signature=infer_signature(X_test[features], model.predict_proba(X_test[features])),
+            # Made-up applicant (medians and most frequent answers), so no real person's data is stored
+            # in the model. Export checks that this request can still be scored.
+            input_example=pd.DataFrame([typical])[features],
             pyfunc_predict_fn="predict_proba",
             serialization_format="skops",
             skops_trusted_types=TRUSTED_TYPES,
@@ -111,6 +117,7 @@ def run(params_path: str | Path = "params.yaml", model_type: str | None = None) 
                 "threshold": threshold,
                 "features": features,
                 "reference": build_reference(X_train[features], train_scores),
+                "typical": typical,
             },
         )
 

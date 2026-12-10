@@ -14,14 +14,21 @@ concurrency:
 env:
   MLFLOW_TRACKING_URI: sqlite:///mlflow.db
   MLFLOW_DISABLE_AGENT_HINT: "1"
+  MLFLOW_DISABLE_TELEMETRY: "true" # no calls home from CI or from the service
+
+# Every action is pinned to a full commit SHA, because a tag can be moved to other code: that is how
+# tj-actions/changed-files (March 2025) and aquasecurity/trivy-action (March 2026) leaked CI secrets.
+# Dependabot proposes new SHAs a week after a release (.github/dependabot.yml).
+# `make lint` also runs zizmor, which fails on an unpinned action or a checkout that keeps its token.
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with: {enable-cache: true}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - run: uv sync --locked --all-extras
       - run: make lint
       - run: uv run pytest -q --cov=credit_risk --cov-report=term --cov-fail-under=85
@@ -29,12 +36,13 @@ jobs:
   train:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with: {enable-cache: true}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - run: uv sync --locked --all-extras
-      - name: Train three candidates on the real dataset and promote one
+      - name: Train three candidates on the real dataset, promote one, export it and score its example
         run: make data pipeline export
       - name: Report
         run: |
@@ -47,20 +55,49 @@ jobs:
               print(f"| {r['model']} | {r['roc_auc']:.3f} | {r['brier_skill']:.3f} | {r['cost']:.3f} "
                     f"| {r['registered']} | {r['promoted']} | {r['reason']} |")
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: {name: champion, path: dist/, if-no-files-found: error}
 
   image:
     needs: train
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
-      packages: write
+      packages: write # push the image to ghcr.io
+      id-token: write # sign the attestations with a short-lived Sigstore certificate
+      attestations: write # store the attestations on GitHub
+    env:
+      IMAGE: credit-risk-api:local
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: {name: champion, path: dist/}
-      - run: docker build -t credit-risk-api:local .
+      # --provenance=false: one plain image manifest. The provenance that matters is the signed one that
+      # actions/attest adds after the push. ghcr.io refused an image that carried BuildKit's unsigned one.
+      - name: Build
+        run: >
+          docker build --provenance=false --tag "$IMAGE"
+          --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          --label "org.opencontainers.image.licenses=MIT" .
+      - name: Fail on a known vulnerability that an update would fix
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: List every package in the image (SBOM, CycloneDX)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          format: cyclonedx
+          output: sbom.cdx.json
+          skip-setup-trivy: true # installed by the step above
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: {name: sbom, path: sbom.cdx.json, if-no-files-found: error}
       - name: Run the image and check it from outside
         run: make smoke
       - name: Deploy to a Kubernetes cluster (kind) and check it from outside
@@ -68,14 +105,38 @@ jobs:
           make kind
           kubectl --context kind-credit-risk port-forward service/credit-risk 8002:80 &
           python3 scripts/smoke.py http://127.0.0.1:8002
+
+      # Only the image that passed every check above is published, and it is not rebuilt.
       - name: Publish
+        id: publish
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          name="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           for tag in "$GITHUB_SHA" latest; do
-            docker tag credit-risk-api:local "$image:$tag"
-            docker push -q "$image:$tag"
+            docker tag "$IMAGE" "$name:$tag"
+            docker push "$name:$tag"
           done
+          pushed=$(docker inspect --format '{{index .RepoDigests 0}}' "$name:$GITHUB_SHA")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "digest=${pushed#*@}" >> "$GITHUB_OUTPUT"
+      # Anyone can check where the image came from: gh attestation verify oci://IMAGE -R OWNER/REPO
+      - name: Sign build provenance (SLSA)
+        if: steps.publish.outcome == 'success'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.publish.outputs.name }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false # storage records exist only for organization repositories
+      - name: Sign the SBOM
+        if: steps.publish.outcome == 'success'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.publish.outputs.name }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          sbom-path: sbom.cdx.json
+          push-to-registry: true
+          create-storage-record: false

@@ -31,6 +31,8 @@ A classifier with a ROC AUC of 0.80 can still make bad decisions. The German Cre
 | A new champion is served without a restart | alias checked every 60 s, the old model keeps serving if the registry is down | [test_serve.py](tests/test_serve.py) |
 | Drift is detected | 400 applicants from the same dataset: score PSI 0.03, exit 0. Larger and longer loans: PSI 2.31 and 0.55, exit 1 | [Monitoring](#monitoring) |
 | The image runs on its own | model inside, non-root, read-only file system on Kubernetes | `make image smoke kind` |
+| Every decision says why | up to 3 answers that raise the risk most, compared with a typical applicant | [test_explain.py](tests/test_explain.py), [Serving](#serving) |
+| The published image can be traced | signed SLSA build provenance and SBOM, no fixable HIGH or CRITICAL vulnerability | [Supply chain](#supply-chain) |
 
 ## Quick start
 
@@ -56,7 +58,8 @@ make image smoke
 
 ```text
 ok    ready: {"status":"ready","model_version":"1"}
-ok    predict: {"request_id":"ec5bdcbf-...","default_probability":0.0516,"decision":"approve","threshold":0.1667,"model_version":"1"}
+ok    predict: {"request_id":"ec5bdcbf-...","default_probability":0.0516,"decision":"approve","threshold":0.1667,"model_version":"1","reasons":[...]}
+ok    reasons: 3 given
 ok    unknown category refused: HTTP 422
 ok    out of range refused: HTTP 422
 ok    protected attribute refused: HTTP 422
@@ -98,10 +101,15 @@ curl -s localhost:8000/predict -H 'content-type: application/json' -d '{"duratio
 ```
 
 ```json
-{"request_id": "ec5bdcbf-...", "default_probability": 0.0516, "decision": "approve", "threshold": 0.1667, "model_version": "1"}
+{"request_id": "ec5bdcbf-...", "default_probability": 0.0516, "decision": "approve", "threshold": 0.1667, "model_version": "1",
+ "reasons": [{"feature": "checking_status", "value": "<0", "typical": "no checking", "effect": 0.0397},
+             {"feature": "installment_commitment", "value": 4.0, "typical": 3.0, "effect": 0.0127},
+             {"feature": "existing_credits", "value": 2.0, "typical": 1.0, "effect": 0.0082}]}
 ```
 
-The threshold, the feature list and the drift reference are stored inside the model, so serving cannot disagree with training. `/health` is the liveness probe, `/ready` the readiness probe, `/metrics` is for Prometheus. The API refuses pickled models, because loading a pickle can run code. It loads skops files, with an allow-list of types kept in this repository and not in the model file.
+**Reasons.** Each answer is replaced, one at a time, by the typical value from the training data (median, or most frequent category), and the applicant is scored again. `effect` is how much lower the default probability would be with the typical value. The three largest positive effects are returned, so a low-risk applicant can get fewer. This works for any model and needs one extra call to the model per request. The EU Consumer Credit Directive, in force since 20 November 2026, gives an applicant the right to a clear explanation when an automated assessment is involved; these reasons are what the person handling a `review` starts from. See the [model card](MODEL_CARD.md#regulation).
+
+The threshold, the feature list, the drift reference and the typical applicant are stored inside the model, so serving cannot disagree with training. `/health` is the liveness probe, `/ready` the readiness probe, `/metrics` is for Prometheus. The API refuses pickled models, because loading a pickle can run code. It loads skops files, with an allow-list of types kept in this repository and not in the model file.
 
 ## Monitoring
 
@@ -127,10 +135,20 @@ drift: duration, credit_amount. Check the source data, then retrain.
 
 | Job | What it does | What it blocks |
 |---|---|---|
-| `test` | ruff, 67 tests on synthetic data with a private MLflow backend, coverage of at least 85% | a broken rule or an untested one |
-| `train` | downloads the data, trains three candidates, writes the decision table to the job summary | changed data, a model that fails its gates |
-| `image` | builds the image with the champion inside, runs it, deploys it to a kind cluster, calls it from outside | an image that builds but cannot serve |
-| publish | on `main`, pushes the image to GitHub Container Registry by commit SHA | |
+| `test` | ruff, zizmor on the workflows, 76 tests on synthetic data with a private MLflow backend, coverage of at least 85% | a broken rule or an untested one, an unpinned action |
+| `train` | downloads the data, trains three candidates, exports the champion and scores the example stored with it, writes the decision table to the job summary | changed data, a model that fails its gates, a model that cannot score its own example |
+| `image` | builds the image with the champion inside, scans it with Trivy, writes an SBOM, runs it, deploys it to a kind cluster, calls it from outside | a HIGH or CRITICAL vulnerability that an update would fix, an image that builds but cannot serve |
+| publish | on `main`, pushes the image that passed these checks (it is not rebuilt) and signs its build provenance and SBOM | |
+
+### Supply chain
+
+Every action in the workflow is pinned to a full commit SHA, because a tag can be moved to other code: that is how `tj-actions/changed-files` (March 2025) and `aquasecurity/trivy-action` (March 2026) leaked secrets from thousands of pipelines. Checkouts do not keep the token, each job gets only the permissions it needs, and `make lint` runs [zizmor](https://docs.zizmor.sh) to keep it that way. Base images are pinned by digest. Dependabot proposes updates to the actions, `uv.lock` and the base image every week, but only for releases at least 7 days old.
+
+The image on GitHub Container Registry carries a [SLSA](https://slsa.dev) build provenance attestation and a CycloneDX SBOM, both signed through Sigstore. Anyone can check that an image was built by this workflow from this repository:
+
+```bash
+gh attestation verify oci://ghcr.io/maryamhajishah/mlops-credit-risk:latest -R MaryamHajishah/mlops-credit-risk
+```
 
 ## Design decisions
 
@@ -143,6 +161,10 @@ drift: duration, credit_amount. Check the source data, then retrain.
 | Protected attributes excluded and audited | excluded only | removing a column does not remove its proxies, so the audit has to stay |
 | PSI in a few lines of NumPy | Evidently | one formula is enough here, and it adds nothing to the image |
 | SQLite tracking store | a tracking server | one developer; `MLFLOW_TRACKING_URI` points at a server without code changes |
+| Reasons by replacing one answer with the typical value | SHAP | works for any model, adds nothing to the image, one model call per request; it ignores interactions between answers |
+| A made-up typical applicant as the MLflow input example | a row from the data | no real person's data is stored in the model or the image |
+| Actions pinned to commit SHAs, updated after 7 days | version tags | a tag can be moved; a week gives time for a hijacked release to be found |
+| Telemetry off (`MLFLOW_DISABLE_TELEMETRY`) | MLflow's default | a credit service should make no outbound calls nobody asked for |
 
 ## Limitations
 
@@ -152,15 +174,17 @@ drift: duration, credit_amount. Check the source data, then retrain.
 - No authentication or TLS on the API: it expects to sit behind a gateway.
 - Drift is measured on inputs and scores. Without repayment outcomes, a change in their relation to default goes unseen.
 - Retraining is started by a person.
+- Reasons compare with a typical applicant. In this data the most common checking-account answer, "no checking", is also the lowest-risk one, so having a checking account is often a reason. That is what the data says, and a reviewer has to read it that way.
 
 ## Layout
 
 ```text
 params.yaml        every setting that changes a run
-src/credit_risk/   schema, data, validate, config, train, evaluate, registry, export, serve, monitor, audit
-tests/             67 tests, no network
+src/credit_risk/   schema, data, validate, config, train, evaluate, explain, registry, export, serve, monitor, audit
+tests/             76 tests, no network
 scripts/           smoke test and traffic generator
 deploy/k8s.yaml    Deployment, Service, PodDisruptionBudget
+.github/           CI workflow and Dependabot
 ```
 
 MIT licence. Data: German Credit (Statlog), from [OpenML](https://www.openml.org/d/31).

@@ -10,6 +10,7 @@ from credit_risk.export import export
 from credit_risk.schema import PROTECTED
 from credit_risk.train import run
 
+NAME = "credit-risk"
 RISKY = serve.EXAMPLE | {"duration": 72, "checking_status": "<0"}
 SAFE = serve.EXAMPLE | {"duration": 4, "checking_status": "no checking"}
 
@@ -29,6 +30,25 @@ def test_predict(api, workspace):
     assert safe["default_probability"] < 0.1 and safe["decision"] == "approve"
     assert risky["model_version"] == "1" and risky["threshold"] == pytest.approx(1 / 6, abs=1e-4)
     assert risky["request_id"] != safe["request_id"]
+
+
+def test_each_decision_comes_with_its_reasons(api, workspace):
+    run(workspace)
+    risky, safe = (api.post("/predict", json=body).json() for body in (RISKY, SAFE))
+    names = [r["feature"] for r in risky["reasons"]]
+    assert 1 <= len(names) <= 3 and names[0] in {"duration", "checking_status"}
+    assert not set(names) & set(PROTECTED)  # a protected attribute can never be a reason
+    effects = [r["effect"] for r in risky["reasons"]]
+    assert effects == sorted(effects, reverse=True) and all(e > 0 for e in effects)
+    assert safe["reasons"] == [] or safe["reasons"][0]["effect"] < risky["reasons"][0]["effect"]
+
+
+def test_a_model_trained_before_reasons_existed_still_serves(api, workspace, monkeypatch):
+    run(workspace)
+    meta = serve.model_metadata(f"models:/{NAME}/1")
+    monkeypatch.setattr(serve, "model_metadata", lambda _: {k: v for k, v in meta.items() if k != "typical"})
+    body = api.post("/predict", json=RISKY).json()
+    assert body["decision"] == "review" and body["reasons"] == []
 
 
 def test_the_decision_uses_the_threshold_stored_with_the_model(api, workspace, edit):

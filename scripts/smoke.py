@@ -64,6 +64,8 @@ if __name__ == "__main__":
 
     status, text = call(base, "/predict", APPLICANT)
     expect("predict", status == 200 and 0 <= json.loads(text)["default_probability"] <= 1, text)
+    reasons = json.loads(text)["reasons"]
+    expect("reasons", isinstance(reasons, list) and len(reasons) <= 3, f"{len(reasons)} given")
     for name, change in [
         ("unknown category refused", {"purpose": "banana"}),
         ("out of range refused", {"duration": 0}),

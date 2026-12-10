@@ -1,3 +1,5 @@
+import json
+
 import mlflow
 import pytest
 from mlflow.exceptions import MlflowException
@@ -136,6 +138,23 @@ def test_export_writes_the_champion_and_its_version(workspace, tmp_path):
     assert release["version"] == result["version"] and release["run_id"] == result["run_id"]
     assert (tmp_path / "model" / "MLmodel").exists()
     assert model_metadata(str(tmp_path / "model"))["threshold"] == pytest.approx(1 / 6)
+
+
+def test_export_scores_the_example_stored_with_the_model(workspace, tmp_path):
+    run(workspace)
+    export(dst=tmp_path / "model")
+    example = json.loads((tmp_path / "model" / "serving_input_example.json").read_text())
+    row = dict(zip(example["dataframe_split"]["columns"], example["dataframe_split"]["data"][0], strict=True))
+    assert set(row) == set(FEATURES)  # the made-up typical applicant, never a real one from the data
+    assert row == model_metadata(str(tmp_path / "model"))["typical"]
+
+
+def test_export_without_an_example_fails_and_leaves_nothing_behind(workspace, tmp_path, monkeypatch):
+    run(workspace)
+    monkeypatch.setattr("credit_risk.export.EXAMPLE", "missing.json")
+    with pytest.raises(ValueError, match="no missing.json"):
+        export(dst=tmp_path / "model")
+    assert not (tmp_path / "model").exists()
 
 
 def test_export_refuses_to_replace_a_folder_it_did_not_write(workspace, tmp_path):
