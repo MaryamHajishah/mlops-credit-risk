@@ -7,7 +7,7 @@ requires-python = ">=3.11"
 dependencies = [ # what the API needs, and all that goes into the image
     "fastapi>=0.115",
     "mlflow-skinny>=3.1,<4",
-    "pandas>=2.2,<3",
+    "pandas>=3.1.2,<4",
     "prometheus-client>=0.20",
     "scikit-learn>=1.7,<1.8", # a saved model is only safe to load with the minor version that wrote it
     "skops>=0.11", # model format that only loads the types we allow, unlike pickle
