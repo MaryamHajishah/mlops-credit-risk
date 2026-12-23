@@ -12,6 +12,8 @@ from sklearn.metrics import (
 
 from .config import Costs, Gates
 
+MIN_GROUP = 50  # a rate over fewer applicants is too uncertain to judge
+
 
 def cost_per_row(y, proba, threshold: float, costs: Costs) -> np.ndarray:
     """What each decision cost: approving a bad applicant, or reviewing a good one."""
@@ -74,13 +76,17 @@ def paired_bootstrap(champion_cost, challenger_cost, n: int = 5000, seed: int = 
 
 
 def fairness_audit(applicants: pd.DataFrame, y, proba, threshold: float) -> pd.DataFrame:
-    """Approval rates by protected group. `ratio` is the rate divided by the best-treated group's rate."""
+    """Approval rates by protected group. `ratio` is the rate divided by the best-treated group's rate.
+
+    Only groups that the data records. Sex cannot be recovered from personal status, because one of its
+    four codes covers people of both sexes, so no group by sex may be derived here (record 0018).
+    """
     approved = pd.Series(np.asarray(proba) < threshold, index=applicants.index)
     good = pd.Series(np.asarray(y) == 0, index=applicants.index)
     groups = {
-        "sex": applicants["personal_status"].str.split(" ").str[0],
         "age": np.where(applicants["age"] < 26, "under 26", "26 and over"),
         "foreign_worker": applicants["foreign_worker"],
+        "personal_status": applicants["personal_status_sex"],
     }
     rows = []
     for attribute, values in groups.items():
@@ -93,6 +99,8 @@ def fairness_audit(applicants: pd.DataFrame, y, proba, threshold: float) -> pd.D
                     "attribute": attribute,
                     "group": group,
                     "n": int(member.sum()),
+                    "too_small": bool(member.sum() < MIN_GROUP),
+                    "bad_rate": round(float(1 - good[member].mean()), 3),
                     "approval_rate": round(float(rate), 3),
                     "ratio": round(float(rate / rates.max()), 3) if rates.max() else float("nan"),
                     "approval_rate_if_good": round(float(approved[member & good].mean()), 3),

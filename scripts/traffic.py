@@ -20,7 +20,7 @@ if __name__ == "__main__":
 
     applicants = load(args.data)[FEATURES].sample(args.rows, random_state=0)
     if args.shift:
-        applicants["credit_amount"] = (applicants["credit_amount"] * 1.8).clip(upper=100_000)
+        applicants["amount"] = (applicants["amount"] * 1.8).clip(upper=100_000)
         applicants["duration"] = (applicants["duration"] + 12).clip(upper=120)
     wait_until_ready(args.url)
     statuses = [call(args.url, "/predict", row)[0] for row in applicants.to_dict("records")]

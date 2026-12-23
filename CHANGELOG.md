@@ -6,6 +6,31 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
+### Changed
+
+- **Breaking:** the fields and accepted values of `/predict` are those of South German Credit. Old names such as `checking_status` and `credit_amount` get a 422, and `installment_rate`, `present_residence`, `number_credits` and `people_liable` are categories instead of numbers. The README has a full request.
+- **Breaking:** models are registered as `credit-risk-sgc`. A model registered as `credit-risk` needs the old columns, so this version does not serve it.
+- The data is South German Credit (UCI dataset 522, CC BY 4.0) instead of the Statlog copy from OpenML, whose labels are wrong for many columns ([record 0017](docs/decisions/0017-use-the-south-german-credit-release.md)).
+- All results are measured again. The champion is still the logistic regression.
+- The audit reports age, foreign worker and the four codes of personal status, with the size and bad rate of each group, and marks a group under 50 rows as too small to judge ([record 0018](docs/decisions/0018-audit-only-groups-the-data-can-recover.md)).
+
+### Added
+
+- A datasheet with the codebook, the licence and what is not known about the data.
+- The download checks the SHA-256 of the file, has a timeout and is tried three times. A code that is not in the code table stops it.
+- Tests that compare every label with the published code table.
+
+### Removed
+
+- The approval rates by sex. The data cannot tell the sexes apart.
+
+### Fixed
+
+- Reasons name what the applicant answered. With the Statlog labels, "no checking" stood for the best account status.
+- The example request is made up. The earlier one had the values of an applicant in the dataset.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added
@@ -79,7 +104,8 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 - Data validation, training with MLflow tracking, a gate on ROC AUC and a model registry with a `champion` alias.
 - A FastAPI service that serves the champion, a Dockerfile, tests on synthetic data and a CI workflow.
 
-[Unreleased]: https://github.com/MaryamHajishah/mlops-credit-risk/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/MaryamHajishah/mlops-credit-risk/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.4.0
 [0.3.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.3.0
 [0.2.0]: https://github.com/MaryamHajishah/mlops-credit-risk/commit/70ddd7f
 [0.1.0]: https://github.com/MaryamHajishah/mlops-credit-risk/commit/34d6c99

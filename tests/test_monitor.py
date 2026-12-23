@@ -23,15 +23,15 @@ def test_same_population_is_stable_and_a_shift_is_not():
     same = synthetic_frame(1000, seed=2)[FEATURES]
     assert drift_report(reference, same, same["duration"] / 100).status.eq("stable").all()
 
-    shifted = same.assign(credit_amount=same.credit_amount * 3)
+    shifted = same.assign(amount=same.amount * 3)
     report = drift_report(reference, shifted, same["duration"] / 100).set_index("column")
-    assert report.loc["credit_amount", "status"] == "act"
-    assert report.drop(index="credit_amount").status.eq("stable").all()
+    assert report.loc["amount", "status"] == "act"
+    assert report.drop(index="amount").status.eq("stable").all()
 
 
 def test_a_shift_on_a_short_numeric_scale_is_seen():
-    X = pd.DataFrame({"existing_credits": [1.0, 2.0] * 100})
-    reference = build_reference(X, np.linspace(0, 1, 200))["existing_credits"]
+    X = pd.DataFrame({"scale": [1.0, 2.0] * 100})
+    reference = build_reference(X, np.linspace(0, 1, 200))["scale"]
     assert column_psi(reference, [1, 2] * 100) == pytest.approx(0)  # 1 and 1.0 are the same value
     assert column_psi(reference, [1.0, 10.0] * 100) > 0.25
 
@@ -42,12 +42,12 @@ def test_an_unseen_category_counts_as_drift():
     assert column_psi(reference, ["c"] * 200) > 1
 
 
-@pytest.mark.parametrize(("factor", "message"), [(1, None), (3, "drift: .*credit_amount")])
+@pytest.mark.parametrize(("factor", "message"), [(1, None), (3, "drift: .*amount")])
 def test_command_fails_on_drift(tmp_path, monkeypatch, capsys, factor, message):
     X = synthetic_frame(2000, seed=1)[FEATURES]
     reference = build_reference(X, np.linspace(0, 1, 2000))
     monkeypatch.setattr("credit_risk.registry.model_metadata", lambda _: {"reference": reference})
-    now = synthetic_frame(1000, seed=2)[FEATURES].assign(credit_amount=lambda d: d.credit_amount * factor)
+    now = synthetic_frame(1000, seed=2)[FEATURES].assign(amount=lambda d: d.amount * factor)
     log = tmp_path / "predictions.jsonl"
     scores = np.linspace(0, 1, 1000)
     rows = zip(now.to_dict("records"), scores, strict=True)

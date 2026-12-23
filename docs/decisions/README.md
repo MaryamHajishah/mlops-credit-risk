@@ -9,7 +9,7 @@ A record starts as proposed and becomes accepted when its decision is made. An a
 | [0003](0003-promote-on-cost-with-a-paired-bootstrap.md) | Promote a challenger on cost, with a paired bootstrap | accepted |
 | [0004](0004-track-and-register-models-in-mlflow.md) | Track and register models in MLflow with SQLite and a champion alias | accepted |
 | [0005](0005-bake-the-model-into-the-image.md) | Bake the model into the image | accepted |
-| [0006](0006-exclude-and-audit-protected-attributes.md) | Keep protected attributes out of the model and audit by group | accepted |
+| [0006](0006-exclude-and-audit-protected-attributes.md) | Keep protected attributes out of the model and audit by group | superseded by [0018](0018-audit-only-groups-the-data-can-recover.md) |
 | [0007](0007-store-models-as-skops-files.md) | Store models as skops files with an allow-list of types | accepted |
 | [0008](0008-compute-drift-with-psi-in-numpy.md) | Compute drift with PSI in NumPy | accepted |
 | [0009](0009-give-reasons-by-replacing-one-answer.md) | Give reasons by replacing one answer with the typical value | accepted |
@@ -20,3 +20,5 @@ A record starts as proposed and becomes accepted when its decision is made. An a
 | [0014](0014-move-to-python-3-13.md) | Move to Python 3.13 | proposed |
 | [0015](0015-move-to-pandas-3.md) | Move to pandas 3 | proposed |
 | [0016](0016-move-to-a-newer-scikit-learn.md) | Move to a newer scikit-learn minor version | proposed |
+| [0017](0017-use-the-south-german-credit-release.md) | Use the South German Credit release | accepted |
+| [0018](0018-audit-only-groups-the-data-can-recover.md) | Keep protected attributes out and audit only groups the data can recover | accepted |

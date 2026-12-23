@@ -12,7 +12,7 @@ from mlflow.tracking import MlflowClient
 EXAMPLE = "serving_input_example.json"  # written by log_model from the input example
 
 
-def export(name: str = "credit-risk", alias: str = "champion", dst: str | Path = "dist/model") -> dict:
+def export(name: str = "credit-risk-sgc", alias: str = "champion", dst: str | Path = "dist/model") -> dict:
     dst = Path(dst)
     version = MlflowClient().get_model_version_by_alias(name, alias)  # fails before anything is removed
     if dst.exists():

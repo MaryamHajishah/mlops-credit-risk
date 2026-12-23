@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by 0018
 date: 2026-12-23
 decision-makers: Maryam Hajishah
 ---
