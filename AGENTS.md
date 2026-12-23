@@ -4,7 +4,7 @@ These rules apply to every coding agent that works in this repository. People fo
 
 ## The project
 
-A pipeline that trains a credit-risk model on the German Credit dataset, releases it only if it makes cheaper decisions than the model in service, and then serves and monitors it. It is a worked example and is not fit for real lending decisions.
+A pipeline that trains a credit-risk model on the South German Credit dataset, releases it only if it makes cheaper decisions than the model in service, and then serves and monitors it. It is a worked example and is not fit for real lending decisions.
 
 | What | Where |
 |---|---|
@@ -13,6 +13,7 @@ A pipeline that trains a credit-risk model on the German Credit dataset, release
 | Results | [RESULTS.md](RESULTS.md) |
 | Model card | [MODEL_CARD.md](MODEL_CARD.md) |
 | Settings of a training run | [params.yaml](params.yaml) |
+| Datasheet | [docs/datasheet.md](docs/datasheet.md) |
 | Data contract | [src/credit_risk/schema.py](src/credit_risk/schema.py) |
 | Security policy | [SECURITY.md](SECURITY.md) |
 
@@ -51,4 +52,4 @@ Run `make lint` and `make test` before a pull request.
 
 - scikit-learn 1.7, pandas 2 and Python 3.12 are held on purpose. See records [0014](docs/decisions/0014-move-to-python-3-13.md), [0015](docs/decisions/0015-move-to-pandas-3.md) and [0016](docs/decisions/0016-move-to-a-newer-scikit-learn.md).
 - A new model that passes the gates is still refused if it does not beat the champion. That is the expected result, see [record 0003](docs/decisions/0003-promote-on-cost-with-a-paired-bootstrap.md).
-- The audit by sex is not valid. Do not use its figures, see [record 0006](docs/decisions/0006-exclude-and-audit-protected-attributes.md).
+- Sex is not recoverable from the data. Never derive it, see [record 0018](docs/decisions/0018-audit-only-groups-the-data-can-recover.md).
