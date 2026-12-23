@@ -11,6 +11,7 @@ from credit_risk.evaluate import (
     paired_bootstrap,
     trivial_cost,
 )
+from credit_risk.schema import CATEGORICAL
 
 COSTS = Costs(false_approve=5, false_review=1)
 GATES = Gates(min_roc_auc=0.70, min_brier_skill=0.10)
@@ -67,15 +68,38 @@ def test_bootstrap_confidence():
     assert 0.05 < noise["confidence"] < 0.95 and noise["low"] < 0 < noise["high"]
 
 
+def applicants(n: int = 1) -> pd.DataFrame:
+    """n made-up applicants for each personal status, half of them under 26."""
+    statuses = CATEGORICAL["personal_status"]
+    rows = [(s, age, "no") for s in statuses for age in (20, 40) for _ in range(n)]
+    return pd.DataFrame(rows, columns=["personal_status", "age", "foreign_worker"])
+
+
 def test_fairness_audit():
-    applicants = pd.DataFrame(
-        {
-            "personal_status": ["female div/dep/mar", "female div/dep/mar", "male single", "male single"],
-            "age": [20, 40, 20, 40],
-            "foreign_worker": ["yes"] * 4,
-        }
-    )
-    audit = fairness_audit(applicants, y=[0, 0, 0, 0], proba=[0.9, 0.1, 0.1, 0.1], threshold=0.5)
-    sex = audit[audit.attribute == "sex"].set_index("group")
-    assert sex.loc["female", "approval_rate"] == 0.5 and sex.loc["male", "approval_rate"] == 1
-    assert sex.loc["female", "ratio"] == 0.5 and sex.loc["male", "ratio"] == 1
+    frame = applicants()  # 8 rows, ages 20 and 40 in turn
+    y = [1, 0, 0, 0, 0, 0, 0, 0]
+    audit = fairness_audit(frame, y, proba=[0.9, 0.1] + [0.1] * 6, threshold=0.5)
+    age = audit[audit.attribute == "age"].set_index("group")
+    assert age["n"].to_dict() == {"26 and over": 4, "under 26": 4}
+    assert age.loc["under 26", "approval_rate"] == 0.75 and age.loc["26 and over", "approval_rate"] == 1
+    assert age.loc["under 26", "ratio"] == 0.75 and age.loc["26 and over", "ratio"] == 1
+    assert age.loc["under 26", "bad_rate"] == 0.25 and age.loc["under 26", "approval_rate_if_good"] == 1
+
+
+def test_the_audit_has_no_sex_group():
+    """One code covers people of both sexes, so only the four codes themselves are valid groups."""
+    frame = applicants()
+    audit = fairness_audit(frame, [0] * 8, [0.1] * 8, 0.5)
+    assert set(audit["attribute"]) == {"age", "foreign_worker", "personal_status"}
+    status = audit[audit.attribute == "personal_status"]
+    assert set(status["group"]) == set(CATEGORICAL["personal_status"])
+    assert not set(audit["group"]) & {"female", "male"}
+
+
+def test_a_small_group_is_marked():
+    audit = fairness_audit(applicants(25), [0] * 200, [0.1] * 200, 0.5).set_index(["attribute", "group"])
+    assert (audit.loc["personal_status", "n"] == 50).all()
+    assert not audit["too_small"].any()  # 50 rows are enough
+    audit = fairness_audit(applicants(25).iloc[1:], [0] * 199, [0.1] * 199, 0.5)
+    small = audit[audit["too_small"]]
+    assert small["n"].tolist() == [49] and small["attribute"].tolist() == ["personal_status"]

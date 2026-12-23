@@ -73,17 +73,19 @@ def stability(cfg: Config, X, y, features: list[str]) -> pd.Series:
     return pd.Series(rows)
 
 
-def protected(cfg: Config, split, X, y, features: list[str]) -> pd.Series:
+def ranking(cfg: Config, split, X, y, features: list[str]) -> pd.Series:
     folds = ms.RepeatedStratifiedKFold(n_splits=5, n_repeats=5, random_state=0)
     auc = ms.cross_val_score(model(cfg, features), X[features], y, cv=folds, scoring="roc_auc")
     rows = {"hold-out AUC": roc_auc_score(split[3], score(cfg, split, features))}
     rows |= {"5x5 CV AUC, mean": auc.mean(), "5x5 CV AUC, sd": auc.std(ddof=1)}
-    audit = fairness_audit(X, y, out_of_fold(cfg, X, y, features), cfg.costs.threshold)
-    for attribute in ("sex", "age"):
-        groups = audit[audit["attribute"] == attribute].set_index("group")
-        rows |= {f"approval rate, {g}": rate for g, rate in groups["approval_rate"].items()}
-        rows[f"{attribute} ratio, lower / higher"] = groups["ratio"].min()
     return pd.Series(rows).map("{:.3f}".format)
+
+
+def by_group(cfg: Config, X, y, features: list[str]) -> pd.DataFrame:
+    """Out-of-fold decisions for every applicant, so each group is as large as the data allows."""
+    audit = fairness_audit(X, y, out_of_fold(cfg, X, y, features), cfg.costs.threshold)
+    audit["too_small"] = audit["too_small"].map({True: "too small to judge", False: ""})
+    return audit.rename(columns={"too_small": "note"}).set_index(["attribute", "group"])
 
 
 def draw(path: Path, theme: str, y, proba, cfg: Config) -> None:
@@ -119,8 +121,10 @@ def main() -> None:
     print(f"Best policy without a model, which the gate must beat: {trivial_cost(split[3], cfg.costs):.3f}\n")
     print(f"Stability over {SPLITS} random splits\n{stability(cfg, X, y, safe).to_string()}\n")
     sets = {f"all {len(COLUMNS)} columns": COLUMNS, "without protected": safe}
-    table = pd.DataFrame({name: protected(cfg, split, X, y, cols) for name, cols in sets.items()})
+    table = pd.DataFrame({name: ranking(cfg, split, X, y, cols) for name, cols in sets.items()})
     print(f"Protected attributes\n{table.to_string()}")
+    for name, cols in sets.items():
+        print(f"\nDecisions by group, {name}\n{by_group(cfg, X, y, cols).to_string()}")
     for theme in THEMES:
         draw(Path(f"docs/img/cost-{theme}.svg"), theme, y, out_of_fold(cfg, X, y, safe), cfg)
 
