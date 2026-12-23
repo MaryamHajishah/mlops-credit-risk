@@ -6,7 +6,7 @@ Trains a credit-risk model, refuses to release it unless it makes cheaper decisi
 [![Python](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2FMaryamHajishah%2Fmlops-credit-risk%2Fmain%2Fpyproject.toml)](pyproject.toml)
 [![License](https://img.shields.io/github/license/MaryamHajishah/mlops-credit-risk)](LICENSE)
 
-[Quick start](#quick-start) · [How a model gets released](#how-a-model-gets-released) · [Results](RESULTS.md) · [Model card](MODEL_CARD.md) · [Limitations](#limitations)
+[Quick start](#quick-start) · [How a model gets released](#how-a-model-gets-released) · [Results](RESULTS.md) · [Model card](MODEL_CARD.md) · [Standards](docs/standards.md) · [Changelog](CHANGELOG.md) · [Limitations](#limitations)
 
 <p align="center">
   <picture>
@@ -26,7 +26,7 @@ A classifier with a ROC AUC of 0.80 can still make bad decisions. The German Cre
 | A model without skill is never registered | baseline rejected by three gates (ROC AUC, Brier skill, cost) | `make pipeline` |
 | A challenger needs evidence | gradient boosting refused: bootstrap confidence 0.37, 0.90 needed | `make pipeline` |
 | A registry outage cannot promote a model | the run fails and the champion stays | [test_train.py](tests/test_train.py) |
-| Protected attributes stay out | dropping them costs 0.005 ROC AUC and closes the approval gap by sex (ratio 0.79 to 0.99); the age gap remains (0.66) | `make audit`, [model card](MODEL_CARD.md) |
+| Protected attributes stay out | dropping them costs 0.005 ROC AUC and closes the approval gap by sex (ratio 0.79 to 0.99); the age gap remains (0.66); the figures by sex are not valid, see [Limitations](#limitations) | `make audit`, [model card](MODEL_CARD.md) |
 | Invalid input gets a 422 | unknown category, out of range, infinity, protected attribute | [test_serve.py](tests/test_serve.py) |
 | A new champion is served without a restart | alias checked every 60 s, the old model keeps serving if the registry is down | [test_serve.py](tests/test_serve.py) |
 | Drift is detected | 400 applicants from the same dataset: score PSI 0.03, exit 0. Larger and longer loans: PSI 2.31 and 0.55, exit 1 | [Monitoring](#monitoring) |
@@ -154,29 +154,30 @@ gh attestation verify oci://ghcr.io/maryamhajishah/mlops-credit-risk:latest -R M
 
 ## Design decisions
 
-| Decision | Instead of | Why |
-|---|---|---|
-| Threshold `1 / (1 + 5)` from the cost matrix | 0.50, or a threshold tuned on data | needs no fitting, and follows from the costs when probabilities are calibrated |
-| Cost with a paired bootstrap decides promotion | a higher ROC AUC | on 200 rows, ROC AUC differences between these models are noise (+0.001, sd 0.019 over 50 splits) |
-| Registry alias | registry stages | stages are deprecated in MLflow; an alias moves in one step and rolls back the same way |
-| Model baked into the image | loading from the registry at start-up | one image tag is one model, and a registry outage cannot stop a deployment |
-| Protected attributes excluded and audited | excluded only | removing a column does not remove its proxies, so the audit has to stay |
-| PSI in a few lines of NumPy | Evidently | one formula is enough here, and it adds nothing to the image |
-| SQLite tracking store | a tracking server | one developer; `MLFLOW_TRACKING_URI` points at a server without code changes |
-| Reasons by replacing one answer with the typical value | SHAP | works for any model, adds nothing to the image, one model call per request; it ignores interactions between answers |
-| A made-up typical applicant as the MLflow input example | a row from the data | no real person's data is stored in the model or the image |
-| Actions pinned to commit SHAs, updated after 7 days | version tags | a tag can be moved; a week gives time for a hijacked release to be found |
-| Telemetry off (`MLFLOW_DISABLE_TELEMETRY`) | MLflow's default | a credit service should make no outbound calls nobody asked for |
+| Decision | Instead of | Why | Record |
+|---|---|---|---|
+| Threshold `1 / (1 + 5)` from the cost matrix | 0.50, or a threshold tuned on data | needs no fitting, and follows from the costs when probabilities are calibrated | [0002](docs/decisions/0002-take-the-threshold-from-the-cost-matrix.md) |
+| Cost with a paired bootstrap decides promotion | a higher ROC AUC | on 200 rows, ROC AUC differences between these models are noise (+0.001, sd 0.019 over 50 splits) | [0003](docs/decisions/0003-promote-on-cost-with-a-paired-bootstrap.md) |
+| Registry alias | registry stages | stages are deprecated in MLflow; an alias moves in one step and rolls back the same way | [0004](docs/decisions/0004-track-and-register-models-in-mlflow.md) |
+| Model baked into the image | loading from the registry at start-up | one image tag is one model, and a registry outage cannot stop a deployment | [0005](docs/decisions/0005-bake-the-model-into-the-image.md) |
+| Protected attributes excluded and audited | excluded only | removing a column does not remove its proxies, so the audit has to stay | [0006](docs/decisions/0006-exclude-and-audit-protected-attributes.md) |
+| PSI in a few lines of NumPy | Evidently | one formula is enough here, and it adds nothing to the image | [0008](docs/decisions/0008-compute-drift-with-psi-in-numpy.md) |
+| SQLite tracking store | a tracking server | one developer; `MLFLOW_TRACKING_URI` points at a server without code changes | [0004](docs/decisions/0004-track-and-register-models-in-mlflow.md) |
+| Reasons by replacing one answer with the typical value | SHAP | works for any model, adds nothing to the image, one model call per request; it ignores interactions between answers | [0009](docs/decisions/0009-give-reasons-by-replacing-one-answer.md) |
+| A made-up typical applicant as the MLflow input example | a row from the data | no real person's data is stored in the model or the image | [0010](docs/decisions/0010-use-a-synthetic-input-example.md) |
+| Actions pinned to commit SHAs, updated after 7 days | version tags | a tag can be moved; a week gives time for a hijacked release to be found | [0011](docs/decisions/0011-pin-and-sign-the-supply-chain.md) |
+| Telemetry off (`MLFLOW_DISABLE_TELEMETRY`) | MLflow's default | a credit service should make no outbound calls nobody asked for | no record |
 
 ## Limitations
 
-- 1,000 rows from the 1990s: enough to exercise the pipeline, too few and too old to lend with.
+- 1,000 rows from 1973 to 1975: enough to exercise the pipeline, too few and too old to lend with.
 - Every candidate is judged on the same 200 rows, so after many candidates the champion is partly fitted to them.
 - The registry in CI starts empty on every run. A comparison across releases needs a tracking server.
 - No authentication or TLS on the API: it expects to sit behind a gateway.
 - Drift is measured on inputs and scores. Without repayment outcomes, a change in their relation to default goes unseen.
 - Retraining is started by a person.
 - Reasons compare with a typical applicant. In this data the most common checking-account answer, "no checking", is also the lowest-risk one, so having a checking account is often a reason. That is what the data says, and a reviewer has to read it that way.
+- The approval gap by sex reported here and in the model card is not valid: the dataset cannot tell the sexes apart ([record 0006](docs/decisions/0006-exclude-and-audit-protected-attributes.md)). It stays until the data is corrected.
 
 ## Layout
 
@@ -186,7 +187,12 @@ src/credit_risk/   schema, data, validate, config, train, evaluate, explain, reg
 tests/             76 tests, no network
 scripts/           smoke test and traffic generator
 deploy/k8s.yaml    Deployment, Service, PodDisruptionBudget
-.github/           CI workflow and Dependabot
+docs/              standards and goals, decision records, chart
+.github/           CI workflow, Dependabot and pull request template
+.devcontainer/     development environment
+AGENTS.md          rules for coding agents
+CONTRIBUTING.md    set-up, workflow, releases and Definition of Done
+CHANGELOG.md       notable changes by version
 ```
 
 MIT licence. Data: German Credit (Statlog), from [OpenML](https://www.openml.org/d/31).
