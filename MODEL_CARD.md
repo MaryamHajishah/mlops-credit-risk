@@ -13,7 +13,7 @@
 ## Intended use
 
 A worked example of how to train, gate, promote, serve and monitor a credit model. It is not fit for
-real lending decisions: the data is from Germany in the early 1990s and has 1,000 rows.
+real lending decisions: the data has 1,000 rows and is from Germany, 1973 to 1975.
 
 In the EU, a system like this is regulated as a high-risk AI system and as part of a consumer credit
 process. [Regulation](#regulation) maps what the code does against those rules, and what it leaves out.
@@ -34,6 +34,9 @@ With 200 rows the uncertainty is large. The gap between the two real models is w
 which is why gradient boosting was refused promotion (bootstrap confidence 0.37, 0.90 needed).
 
 ## Fairness
+
+**The figures by sex below are not valid.** The dataset cannot tell the sexes apart, see
+[decision record 0006](docs/decisions/0006-exclude-and-audit-protected-attributes.md).
 
 The three protected attributes are never model inputs. They stay in the dataset so the decisions can be
 audited by group, and every training run logs that audit as `fairness_audit.json`.

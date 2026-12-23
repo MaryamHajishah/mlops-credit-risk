@@ -1,0 +1,85 @@
+# Changelog
+
+All notable changes to this project are written down here. The format is [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html) as set out in [record 0013](docs/decisions/0013-use-semver-changelog-and-conventional-commits.md).
+
+Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterwards from the git history: 0.1.0 is commit `34d6c99` and 0.2.0 is commit `70ddd7f`, both from 10 December 2026.
+
+## [Unreleased]
+
+## [0.3.0] - 2026-12-23
+
+### Added
+
+- Each decision returns up to 3 reasons: the answers that raise the risk most compared with a typical applicant.
+- A made-up typical applicant is stored with the model as its input example, and `make export` fails if the model cannot score it.
+- The model card maps the code to the EU AI Act, the Consumer Credit Directive and GDPR Art. 22.
+- Dependabot proposes weekly updates to the actions, `uv.lock` and the base images, for releases at least 7 days old.
+- Goals and standards, decision records 0001 to 0016, `AGENTS.md`, `CONTRIBUTING.md`, a pull request template and this changelog.
+- A dev container definition for the development environment.
+
+### Changed
+
+- MLflow telemetry is off in the Makefile, CI and the image.
+- The CI actions moved to new major versions: checkout 7, setup-uv 10, upload-artifact 7 and download-artifact 8.
+- Locked updates: FastAPI 0.168.1, MLflow 3.18.1, prometheus-client 0.27.0, uvicorn 0.57.0, PyYAML 6.0.5 and ruff 0.17.7. Their minimum versions moved with them, except for the full `mlflow` package.
+- The minimum version of pandera is 0.36.0.
+- Dependabot holds Python, pandas 3 and new scikit-learn minor versions until a decision record settles them.
+- Dependabot commits follow Conventional Commits.
+
+### Fixed
+
+- The README and the model card give the years of the data as 1973 to 1975. They said the 1990s.
+- The README, the model card and RESULTS.md say that the figures by sex are not valid.
+
+### Security
+
+- The image build installs Debian package updates, which fixes the 9 HIGH findings that had blocked publishing.
+- CI blocks an image with a HIGH or CRITICAL vulnerability that an update would fix.
+- The published image carries signed SLSA build provenance and a signed CycloneDX SBOM.
+- Actions are pinned by commit SHA and base images by digest, checkouts do not keep the token, and `make lint` runs zizmor on the workflows.
+- `SECURITY.md` sets out how to report a vulnerability and the policy for the image.
+
+### Known issues
+
+- The audit by sex is not valid, because the dataset cannot tell the sexes apart ([record 0006](docs/decisions/0006-exclude-and-audit-protected-attributes.md)). The figures stay in the documents until the data is corrected.
+- The documents misdate the dataset in every version before this one. They say the 1990s, and the data is from 1973 to 1975.
+
+## [0.2.0] - 2026-12-10
+
+### Added
+
+- A data contract in one file, from which the validation, the API request model and the test data are built, and a pinned SHA-256 of the data.
+- Gates on Brier skill and on cost, next to the one on ROC AUC.
+- A baseline candidate, and `make pipeline` to train three candidates and promote one.
+- Drift monitoring with PSI, Prometheus metrics and a prediction log.
+- An audit of cost, stability and approval rates by group (`make audit`).
+- `/ready` and `/metrics` endpoints, and a check for a new champion every 60 seconds.
+- A Kubernetes deployment, and CI jobs that smoke test the image, deploy it to kind and publish it.
+- A model card and the MIT licence.
+
+### Changed
+
+- The decision threshold comes from the cost matrix (1/6). It was 0.50.
+- A challenger is promoted on cost with a paired bootstrap. It was promoted on a higher ROC AUC.
+- Sex and marital status, age and foreign-worker status are no longer model inputs, and the API refuses them.
+- The champion is baked into the image. It was loaded from the registry.
+- Models are stored as skops files, and the API refuses pickled models.
+- MLflow 3 replaces MLflow 2.16, and dependencies are locked in `uv.lock`. `requirements.txt` is gone.
+
+### Fixed
+
+- A registry error stops the run. It used to promote any model.
+- An empty cell in the data fails validation. It used to become the text `nan`.
+- An unknown category gets a 422. The API used to accept any text.
+
+## [0.1.0] - 2026-12-10
+
+### Added
+
+- Data validation, training with MLflow tracking, a gate on ROC AUC and a model registry with a `champion` alias.
+- A FastAPI service that serves the champion, a Dockerfile, tests on synthetic data and a CI workflow.
+
+[Unreleased]: https://github.com/MaryamHajishah/mlops-credit-risk/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.3.0
+[0.2.0]: https://github.com/MaryamHajishah/mlops-credit-risk/commit/70ddd7f
+[0.1.0]: https://github.com/MaryamHajishah/mlops-credit-risk/commit/34d6c99

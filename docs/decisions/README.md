@@ -1,0 +1,22 @@
+# Decision records
+
+A record starts as proposed and becomes accepted when its decision is made. An accepted record is not rewritten: a new record supersedes it, and the old one is marked superseded.
+
+| Number | Title | Status |
+|---|---|---|
+| [0001](0001-apply-debian-updates-at-image-build.md) | Apply Debian package updates when the image is built | accepted |
+| [0002](0002-take-the-threshold-from-the-cost-matrix.md) | Take the decision threshold from the cost matrix | accepted |
+| [0003](0003-promote-on-cost-with-a-paired-bootstrap.md) | Promote a challenger on cost, with a paired bootstrap | accepted |
+| [0004](0004-track-and-register-models-in-mlflow.md) | Track and register models in MLflow with SQLite and a champion alias | accepted |
+| [0005](0005-bake-the-model-into-the-image.md) | Bake the model into the image | accepted |
+| [0006](0006-exclude-and-audit-protected-attributes.md) | Keep protected attributes out of the model and audit by group | accepted |
+| [0007](0007-store-models-as-skops-files.md) | Store models as skops files with an allow-list of types | accepted |
+| [0008](0008-compute-drift-with-psi-in-numpy.md) | Compute drift with PSI in NumPy | accepted |
+| [0009](0009-give-reasons-by-replacing-one-answer.md) | Give reasons by replacing one answer with the typical value | accepted |
+| [0010](0010-use-a-synthetic-input-example.md) | Use a synthetic applicant as the MLflow input example | accepted |
+| [0011](0011-pin-and-sign-the-supply-chain.md) | Pin and sign the supply chain | accepted |
+| [0012](0012-change-main-through-pull-requests.md) | Change main only through squash-merged pull requests | accepted |
+| [0013](0013-use-semver-changelog-and-conventional-commits.md) | Use SemVer, Keep a Changelog and Conventional Commits | accepted |
+| [0014](0014-move-to-python-3-13.md) | Move to Python 3.13 | proposed |
+| [0015](0015-move-to-pandas-3.md) | Move to pandas 3 | proposed |
+| [0016](0016-move-to-a-newer-scikit-learn.md) | Move to a newer scikit-learn minor version | proposed |
