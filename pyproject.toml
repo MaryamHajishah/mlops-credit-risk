@@ -1,6 +1,6 @@
 [project]
 name = "credit-risk"
-version = "0.2.0"
+version = "0.3.0"
 description = "Credit-risk model with cost-based gates, champion/challenger promotion, serving and drift monitoring"
 readme = "README.md"
 requires-python = ">=3.11"
