@@ -16,7 +16,7 @@ The `image` job scans the serving image with Trivy and fails on any HIGH or CRIT
 | OpenSSL | `libssl3t64`, `openssl`, `openssl-provider-legacy` | CVE-2026-107494, CVE-2026-124709 | `3.5.10-1~deb13u1` |
 | zstd | `libzstd1` | CVE-2026-124851 | `1.5.7+dfsg-1+deb13u1` |
 
-Debian has fixed versions for all of them, but the upstream `python:3.12-slim` image has not been rebuilt: its current digest is still the pinned one, built on 24 November 2026, so moving the pin cannot fix this yet. Until the scan passes, no image is published. How does the image get Debian's security fixes when the upstream image has not caught up?
+Debian has fixed versions for all of them, but on 10 December 2026 the upstream `python:3.12-slim` image had not been rebuilt: its digest was still the pinned one, built on 24 November 2026, so moving the pin could not fix this. Until the scan passes, no image is published. How does the image get Debian's security fixes when the upstream image has not caught up?
 
 ## Decision Drivers
 
@@ -63,7 +63,7 @@ One `RUN apt-get update && apt-get upgrade` layer directly after the `FROM` line
 ### Wait for the upstream rebuild, with time-boxed `.trivyignore.yaml` exceptions meanwhile
 
 * Good, because the base image digest keeps describing every Debian package in the image.
-* Bad, because the fix depends on the upstream rebuild, and the current upstream digest is still the one built on 24 November 2026.
+* Bad, because the fix depends on the upstream rebuild, and on 10 December 2026 the upstream digest was still the one built on 24 November 2026.
 * Bad, because 9 HIGH findings that already have fixes would ship in the meantime, under exceptions that each need a `statement`, an `expired_at` at most 30 days ahead and a decision record.
 
 ### Move to a hardened minimal base image
