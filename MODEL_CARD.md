@@ -13,7 +13,7 @@
 ## Intended use
 
 A worked example of how to train, gate, promote, serve and monitor a credit model. It is not fit for
-real lending decisions: the data is from Germany, 1973 to 1975 and has 1,000 rows.
+real lending decisions: the data has 1,000 rows and is from Germany, 1973 to 1975.
 
 In the EU, a system like this is regulated as a high-risk AI system and as part of a consumer credit
 process. [Regulation](#regulation) maps what the code does against those rules, and what it leaves out.

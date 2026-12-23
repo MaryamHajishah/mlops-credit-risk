@@ -42,6 +42,8 @@ The splits overlap, so these counts describe stability and are not a significanc
 
 ## Protected attributes (`make audit`)
 
+**The approval rates by sex are not valid.** The dataset cannot tell the sexes apart, see [decision record 0006](docs/decisions/0006-exclude-and-audit-protected-attributes.md).
+
 | | All 20 columns | Without sex/marital status, age, foreign worker |
 |---|---|---|
 | Hold-out ROC AUC | 0.804 | 0.799 |

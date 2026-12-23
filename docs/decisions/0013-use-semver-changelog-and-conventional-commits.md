@@ -30,7 +30,7 @@ Chosen option: "SemVer 2.0.0, Keep a Changelog 1.1.0 and Conventional Commits 1.
 * Good, because the version number tells a user of the API whether an update can break them.
 * Good, because Dependabot writes its commits in the same format (`commit-message` in [dependabot.yml](../../.github/dependabot.yml)).
 * Bad, because the version is written in three files by hand: `pyproject.toml`, `uv.lock` and `src/credit_risk/serve.py`.
-* Neutral, because SemVer allows any change while the major version is 0. This record does not settle how a breaking change is numbered before 1.0.0.
+* Neutral, because SemVer allows any change while the major version is 0. Here, a breaking change before 1.0.0 raises the minor version.
 
 ### Confirmation
 

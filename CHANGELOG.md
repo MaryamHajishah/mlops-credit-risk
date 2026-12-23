@@ -29,7 +29,7 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 ### Fixed
 
 - The README and the model card give the years of the data as 1973 to 1975. They said the 1990s.
-- The README and the model card say that the figures by sex are not valid.
+- The README, the model card and RESULTS.md say that the figures by sex are not valid.
 
 ### Security
 
