@@ -70,9 +70,9 @@ def test_bootstrap_confidence():
 
 def applicants(n: int = 1) -> pd.DataFrame:
     """n made-up applicants for each personal status, half of them under 26."""
-    statuses = CATEGORICAL["personal_status"]
+    statuses = CATEGORICAL["personal_status_sex"]
     rows = [(s, age, "no") for s in statuses for age in (20, 40) for _ in range(n)]
-    return pd.DataFrame(rows, columns=["personal_status", "age", "foreign_worker"])
+    return pd.DataFrame(rows, columns=["personal_status_sex", "age", "foreign_worker"])
 
 
 def test_fairness_audit():
@@ -92,7 +92,7 @@ def test_the_audit_has_no_sex_group():
     audit = fairness_audit(frame, [0] * 8, [0.1] * 8, 0.5)
     assert set(audit["attribute"]) == {"age", "foreign_worker", "personal_status"}
     status = audit[audit.attribute == "personal_status"]
-    assert set(status["group"]) == set(CATEGORICAL["personal_status"])
+    assert set(status["group"]) == set(CATEGORICAL["personal_status_sex"])
     assert not set(audit["group"]) & {"female", "male"}
 
 

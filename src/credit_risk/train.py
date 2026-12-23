@@ -20,7 +20,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from .config import Model, load_config
-from .data import fingerprint, load
+from .data import SOURCE_PAGE, fingerprint, load
 from .evaluate import cost_per_row, failed_gates, fairness_audit, metrics
 from .explain import typical_applicant
 from .monitor import build_reference
@@ -29,7 +29,6 @@ from .schema import CATEGORICAL, COLUMNS, NUMERIC, POSITIVE, TARGET
 from .validate import DataValidationError, validate
 
 EXPERIMENT = "credit-risk"
-SOURCE_URL = "https://www.openml.org/d/31"
 
 
 def build_model(cfg: Model, features: list[str]) -> Pipeline:
@@ -86,7 +85,7 @@ def run(params_path: str | Path = "params.yaml", model_type: str | None = None) 
         )
         mlflow.set_tag("dataset_sha256", sha)
         mlflow.log_input(
-            mlflow.data.from_pandas(df, source=SOURCE_URL, targets=TARGET, name="german-credit"),
+            mlflow.data.from_pandas(df, source=SOURCE_PAGE, targets=TARGET, name="south-german-credit"),
             context="training",
         )
 

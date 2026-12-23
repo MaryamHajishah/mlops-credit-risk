@@ -74,7 +74,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Compare logged predictions with the training data.")
     parser.add_argument("log", help="JSON lines file written by the API (PREDICTION_LOG)")
-    parser.add_argument("--model-uri", default="models:/credit-risk@champion")
+    parser.add_argument("--model-uri", default="models:/credit-risk-sgc@champion")
     args = parser.parse_args()
 
     records = [json.loads(line) for line in Path(args.log).read_text().splitlines() if line]

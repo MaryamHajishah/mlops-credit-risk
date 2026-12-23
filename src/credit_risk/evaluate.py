@@ -86,7 +86,7 @@ def fairness_audit(applicants: pd.DataFrame, y, proba, threshold: float) -> pd.D
     groups = {
         "age": np.where(applicants["age"] < 26, "under 26", "26 and over"),
         "foreign_worker": applicants["foreign_worker"],
-        "personal_status": applicants["personal_status"],
+        "personal_status": applicants["personal_status_sex"],
     }
     rows = []
     for attribute, values in groups.items():

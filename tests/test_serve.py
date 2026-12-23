@@ -10,16 +10,16 @@ from credit_risk.export import export
 from credit_risk.schema import PROTECTED
 from credit_risk.train import run
 
-NAME = "credit-risk"
-RISKY = serve.EXAMPLE | {"duration": 72, "checking_status": "<0"}
-SAFE = serve.EXAMPLE | {"duration": 4, "checking_status": "no checking"}
+NAME = "credit-risk-sgc"
+RISKY = serve.EXAMPLE | {"duration": 72, "status": "< 0 DM"}
+SAFE = serve.EXAMPLE | {"duration": 4, "status": ">= 200 DM or salary for at least 1 year"}
 
 
 @pytest.fixture
 def api(workspace, monkeypatch):
     """The app with a fresh model store. refresh_seconds=0 checks the alias on every request."""
     serve.recent_scores.clear()
-    monkeypatch.setattr(serve, "store", serve.ModelStore("models:/credit-risk@champion", 0))
+    monkeypatch.setattr(serve, "store", serve.ModelStore("models:/credit-risk-sgc@champion", 0))
     return TestClient(serve.app)
 
 
@@ -36,7 +36,7 @@ def test_each_decision_comes_with_its_reasons(api, workspace):
     run(workspace)
     risky, safe = (api.post("/predict", json=body).json() for body in (RISKY, SAFE))
     names = [r["feature"] for r in risky["reasons"]]
-    assert 1 <= len(names) <= 3 and names[0] in {"duration", "checking_status"}
+    assert 1 <= len(names) <= 3 and names[0] in {"duration", "status"}
     assert not set(names) & set(PROTECTED)  # a protected attribute can never be a reason
     effects = [r["effect"] for r in risky["reasons"]]
     assert effects == sorted(effects, reverse=True) and all(e > 0 for e in effects)
@@ -55,7 +55,7 @@ def test_the_decision_uses_the_threshold_stored_with_the_model(api, workspace, e
     edit("costs", {"false_approve": 1, "false_review": 9})  # threshold 0.9
     edit("gates", {"min_roc_auc": 0.5, "min_brier_skill": 0.0})
     run(workspace)
-    body = api.post("/predict", json=serve.EXAMPLE | {"duration": 40, "checking_status": "<0"}).json()
+    body = api.post("/predict", json=serve.EXAMPLE | {"duration": 40, "status": "< 0 DM"}).json()
     assert body["threshold"] == 0.9
     assert (body["decision"] == "review") == (body["default_probability"] >= 0.9)
 
@@ -65,9 +65,11 @@ def test_the_decision_uses_the_threshold_stored_with_the_model(api, workspace, e
     [
         {"purpose": "banana"},  # unknown category
         {"duration": 0},  # out of range
-        {"installment_commitment": 999},
+        {"amount": 1_000_000},
+        {"installment_rate": 4},  # a source code, not its label
+        {"checking_status": "<0"},  # a field of the earlier data
         {"age": 30},  # protected attribute, not accepted
-        {"personal_status": "male single"},
+        {"personal_status_sex": "female: non-single or male: single"},
         {"housing": None},
     ],
 )
@@ -83,7 +85,7 @@ def test_the_error_names_the_field_but_does_not_echo_the_value(api):
 def test_missing_field_and_infinity_are_rejected(api):
     body = {k: v for k, v in serve.EXAMPLE.items() if k != "duration"}
     assert api.post("/predict", json=body).status_code == 422
-    raw = json.dumps(serve.EXAMPLE | {"credit_amount": float("inf")})
+    raw = json.dumps(serve.EXAMPLE | {"amount": float("inf")})
     response = api.post("/predict", content=raw, headers={"content-type": "application/json"})
     assert response.status_code == 422
 
@@ -96,7 +98,7 @@ def test_without_a_model_the_process_is_alive_but_not_ready(api):
 
 
 def test_a_new_champion_is_served_without_a_restart(api, workspace, edit):
-    edit("features.exclude", [*PROTECTED, "checking_status"])
+    edit("features.exclude", [*PROTECTED, "status"])
     edit("gates.min_brier_skill", 0.0)
     run(workspace)
     assert api.get("/ready").json()["model_version"] == "1"

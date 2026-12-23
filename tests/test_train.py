@@ -13,8 +13,8 @@ from credit_risk.registry import champion_version, model_metadata
 from credit_risk.schema import FEATURES, PROTECTED
 from credit_risk.train import load_split, run
 
-NAME = "credit-risk"
-WEAK = [*PROTECTED, "checking_status"]  # a model without its best feature
+NAME = "credit-risk-sgc"
+WEAK = [*PROTECTED, "status"]  # a model without its best feature
 
 
 def champion() -> str | None:
@@ -35,8 +35,8 @@ def test_first_model_to_pass_the_gates_becomes_champion(workspace):
 def test_the_model_predicts_the_probability_of_bad(workspace):
     run(workspace)
     model = mlflow.sklearn.load_model(f"models:/{NAME}@champion")
-    risky = synthetic_frame(1).assign(duration=72.0, checking_status="<0")
-    safe = synthetic_frame(1).assign(duration=4.0, checking_status="no checking")
+    risky = synthetic_frame(1).assign(duration=72.0, status="< 0 DM")
+    safe = synthetic_frame(1).assign(duration=4.0, status=">= 200 DM or salary for at least 1 year")
     assert model.predict_proba(risky)[0, 1] > 0.8
     assert model.predict_proba(safe)[0, 1] < 0.1
 
@@ -48,7 +48,7 @@ def test_protected_attributes_are_not_model_inputs(workspace):
     assert not set(meta["features"]) & set(PROTECTED)
     model = mlflow.sklearn.load_model(f"models:/{NAME}@champion")
     one = synthetic_frame(1)
-    other = one.assign(age=70.0, personal_status="male single", foreign_worker="no")
+    other = one.assign(age=70.0, personal_status_sex="female: single", foreign_worker="no")
     assert model.predict_proba(one)[0, 1] == model.predict_proba(other)[0, 1]
 
 
@@ -129,7 +129,7 @@ def test_the_run_records_what_is_needed_to_reproduce_it(workspace):
     data = MlflowClient().get_run(result["run_id"])
     assert len(data.data.tags["dataset_sha256"]) == 64
     assert {"test_size", "random_state", "threshold", "C", "excluded"} <= set(data.data.params)
-    assert data.inputs.dataset_inputs[0].dataset.name == "german-credit"
+    assert data.inputs.dataset_inputs[0].dataset.name == "south-german-credit"
 
 
 def test_export_writes_the_champion_and_its_version(workspace, tmp_path):

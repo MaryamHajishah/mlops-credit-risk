@@ -30,7 +30,7 @@ from .schema import CATEGORICAL, FEATURES, NUMERIC
 
 log = logging.getLogger("credit_risk.serve")
 
-MODEL_URI = os.getenv("MODEL_URI", "models:/credit-risk@champion")
+MODEL_URI = os.getenv("MODEL_URI", "models:/credit-risk-sgc@champion")
 REFRESH_SECONDS = float(os.getenv("MODEL_REFRESH_SECONDS", "60"))
 PREDICTION_LOG = os.getenv("PREDICTION_LOG")
 WINDOW = 1000  # latest scores used for the live drift gauge
@@ -54,24 +54,25 @@ def _number(bounds: tuple[float, float]) -> tuple:
     return (float, Field(ge=bounds[0], le=bounds[1], allow_inf_nan=False))
 
 
+# A made-up applicant, not a row from the data.
 EXAMPLE = {
-    "duration": 6,
-    "credit_amount": 1169,
-    "installment_commitment": 4,
-    "residence_since": 4,
-    "existing_credits": 2,
-    "num_dependents": 1,
-    "checking_status": "<0",
-    "credit_history": "critical/other existing credit",
-    "purpose": "radio/tv",
-    "savings_status": "no known savings",
-    "employment": ">=7",
-    "other_parties": "none",
-    "property_magnitude": "real estate",
-    "other_payment_plans": "none",
-    "housing": "own",
-    "job": "skilled",
-    "own_telephone": "yes",
+    "duration": 12,
+    "amount": 1500,
+    "status": "< 0 DM",
+    "credit_history": "all credits at this bank paid back duly",
+    "purpose": "furniture/equipment",
+    "savings": "100 <= x < 500 DM",
+    "employment_duration": ">= 7 yrs",
+    "installment_rate": "25 <= x < 35",
+    "other_debtors": "none",
+    "present_residence": ">= 7 yrs",
+    "property": "car or other",
+    "other_installment_plans": "none",
+    "housing": "rent",
+    "number_credits": "2-3",
+    "job": "skilled employee/official",
+    "people_liable": "0 to 2",
+    "telephone": "yes (under customer name)",
 }
 
 # Built from the data contract. extra="forbid" also refuses the protected attributes.

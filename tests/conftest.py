@@ -11,7 +11,7 @@ from credit_risk.schema import CATEGORICAL, COLUMNS, NUMERIC, TARGET
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def synthetic_frame(n: int = 600, seed: int = 0) -> pd.DataFrame:
+def synthetic_frame(n: int = 600, seed: int = 1) -> pd.DataFrame:
     """Valid rows under the real contract, with a learnable signal. No network, no real data.
 
     Long loans and an overdrawn account make `bad` likely, so a correct model must give the risky
@@ -20,13 +20,9 @@ def synthetic_frame(n: int = 600, seed: int = 0) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     df = pd.DataFrame({c: rng.choice(levels, n) for c, levels in CATEGORICAL.items()})
     df["duration"] = rng.integers(4, 72, n)
-    df["credit_amount"] = rng.integers(250, 18000, n)
-    df["installment_commitment"] = rng.integers(1, 5, n)
-    df["residence_since"] = rng.integers(1, 5, n)
+    df["amount"] = rng.integers(250, 18000, n)
     df["age"] = rng.integers(19, 75, n)
-    df["existing_credits"] = rng.integers(1, 4, n)
-    df["num_dependents"] = rng.integers(1, 3, n)
-    risk = 0.06 * df["duration"] + 2.0 * (df["checking_status"] == "<0") + rng.normal(0, 0.6, n)
+    risk = 0.06 * df["duration"] + 2.0 * (df["status"] == "< 0 DM") + rng.normal(0, 0.6, n)
     df[TARGET] = np.where(risk > np.quantile(risk, 0.7), "bad", "good")
     df[list(NUMERIC)] = df[list(NUMERIC)].astype(float)
     return df[[*COLUMNS, TARGET]]
