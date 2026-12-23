@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the latest release is supported.
+Only the latest version is supported: the newest release or, until the first release, the newest image published from `main`.
 
 ## Reporting a vulnerability
 
