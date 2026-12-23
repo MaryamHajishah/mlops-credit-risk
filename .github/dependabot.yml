@@ -7,6 +7,7 @@ updates:
     directory: /
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
+    commit-message: {prefix: "build", include: "scope"}
     groups:
       actions: {patterns: ["*"]}
 
@@ -14,16 +15,17 @@ updates:
     directory: /
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
+    commit-message: {prefix: "build", include: "scope"}
     groups:
       python-minor-and-patch:
         patterns: ["*"]
         update-types: [minor, patch]
     ignore:
-      # pandas 3 failed the tests in PR #5; a decision record will settle the upgrade.
+      # pandas 3 failed the tests in PR #5: docs/decisions/0015-move-to-pandas-3.md
       - dependency-name: pandas
         update-types: ["version-update:semver-major"]
       # A saved model loads safely only with the scikit-learn minor version that wrote it (see
-      # pyproject.toml); the upgrade comes with a retrain and a decision record.
+      # pyproject.toml); the upgrade needs a retrain: docs/decisions/0016-move-to-a-newer-scikit-learn.md
       - dependency-name: scikit-learn
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
@@ -31,8 +33,10 @@ updates:
     directory: /
     schedule: {interval: weekly}
     cooldown: {default-days: 7}
+    commit-message: {prefix: "build", include: "scope"}
     ignore:
-      # The interpreter moves only together with .python-version and uv.lock, by a decision record.
+      # The interpreter moves only together with .python-version and uv.lock:
+      # docs/decisions/0014-move-to-python-3-13.md
       # Digest updates continue.
       - dependency-name: python
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
