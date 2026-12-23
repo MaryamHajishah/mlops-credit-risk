@@ -1,10 +1,10 @@
 ---
 status: accepted
-date: 2026-12-10
+date: 2026-12-23
 decision-makers: Maryam Hajishah
 ---
 
-# Apply Debian security updates when the image is built
+# Apply Debian package updates when the image is built
 
 ## Context and Problem Statement
 
@@ -28,14 +28,14 @@ Debian has fixed versions for all of them, but the upstream `python:3.12-slim` i
 
 ## Considered Options
 
-* Apply Debian security updates at build
+* Apply Debian package updates at build
 * Wait for the upstream rebuild, with time-boxed `.trivyignore.yaml` exceptions meanwhile
 * Move to a hardened minimal base image
 * Block only CRITICAL
 
 ## Decision Outcome
 
-Chosen option: "Apply Debian security updates at build", because the fixed versions are already in Debian, so one `apt-get upgrade` layer in the runtime stage of the `Dockerfile` installs them at the next build, without weakening the gate or waiting for the upstream image.
+Chosen option: "Apply Debian package updates at build", because the fixed versions are already in Debian, so one `apt-get upgrade` layer in the runtime stage of the `Dockerfile` installs them at the next build, without weakening the gate or waiting for the upstream image.
 
 ### Consequences
 
@@ -43,7 +43,7 @@ Chosen option: "Apply Debian security updates at build", because the fixed versi
 * Good, because the gate and the pinned digests stay as they are.
 * Bad, because the image is no longer byte-identical from the digest alone: two builds of the same commit can contain different Debian packages. The SBOM and the signed provenance record what shipped.
 * Bad, because the build needs the Debian package mirrors, and the updated packages add a layer to the image.
-* Neutral, because option 3, a hardened minimal base image, is revisited in S5.
+* Neutral, because option 3, a hardened minimal base image, is revisited before release 1.0.0.
 
 ### Confirmation
 
@@ -51,12 +51,13 @@ The CI image scan confirms the decision on every build. The step "Fail on a know
 
 ## Pros and Cons of the Options
 
-### Apply Debian security updates at build
+### Apply Debian package updates at build
 
 One `RUN apt-get update && apt-get upgrade` layer directly after the `FROM` line of the runtime stage. Both base image digests stay as they are.
 
 * Good, because the fixed versions are already in Debian, so the next build installs them.
 * Good, because it changes one stage of the `Dockerfile` and nothing in the model, the API, the training code or the tests.
+* Neutral, because it applies every pending update from the image's Debian sources, security fixes and stable point-release updates alike: Debian ships some fixes only in point releases, and limiting the layer to security fixes would need a separate apt source list.
 * Bad, because the digest no longer says exactly what is in the image. The SBOM and the provenance do.
 
 ### Wait for the upstream rebuild, with time-boxed `.trivyignore.yaml` exceptions meanwhile
