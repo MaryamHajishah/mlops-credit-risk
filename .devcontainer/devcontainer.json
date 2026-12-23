@@ -1,0 +1,8 @@
+{
+  "name": "mlops-credit-risk",
+  "image": "mcr.microsoft.com/devcontainers/python:2-3.12-trixie@sha256:132c3dc2b618d194d5d56e4b385e11f5f67b265008a3d7cdddf806ab3ff8572b",
+  "hostRequirements": {"cpus": 2},
+  "postCreateCommand": "pip install --user uv==0.13.10 && ~/.local/bin/uv sync --locked --all-extras",
+  "remoteEnv": {"PATH": "/home/vscode/.local/bin:${containerEnv:PATH}"},
+  "forwardPorts": [8000, 5000]
+}
