@@ -12,7 +12,7 @@ A record starts as proposed and becomes accepted when its decision is made. An a
 | [0006](0006-exclude-and-audit-protected-attributes.md) | Keep protected attributes out of the model and audit by group | superseded by [0018](0018-audit-only-groups-the-data-can-recover.md) |
 | [0007](0007-store-models-as-skops-files.md) | Store models as skops files with an allow-list of types | accepted |
 | [0008](0008-compute-drift-with-psi-in-numpy.md) | Compute drift with PSI in NumPy | accepted |
-| [0009](0009-give-reasons-by-replacing-one-answer.md) | Give reasons by replacing one answer with the typical value | accepted |
+| [0009](0009-give-reasons-by-replacing-one-answer.md) | Give reasons by replacing one answer with the typical value | superseded by [0020](0020-give-reasons-against-the-average-applicant.md) |
 | [0010](0010-use-a-synthetic-input-example.md) | Use a synthetic applicant as the MLflow input example | accepted |
 | [0011](0011-pin-and-sign-the-supply-chain.md) | Pin and sign the supply chain | accepted |
 | [0012](0012-change-main-through-pull-requests.md) | Change main only through squash-merged pull requests | accepted |
@@ -22,3 +22,6 @@ A record starts as proposed and becomes accepted when its decision is made. An a
 | [0016](0016-move-to-a-newer-scikit-learn.md) | Move to a newer scikit-learn minor version | proposed |
 | [0017](0017-use-the-south-german-credit-release.md) | Use the South German Credit release | accepted |
 | [0018](0018-audit-only-groups-the-data-can-recover.md) | Keep protected attributes out and audit only groups the data can recover | accepted |
+| [0019](0019-choose-the-candidate-by-cross-validation.md) | Choose the candidate by repeated cross-validation and the one-standard-error rule | accepted |
+| [0020](0020-give-reasons-against-the-average-applicant.md) | Give reasons against the average applicant | accepted |
+| [0021](0021-train-for-equal-opportunity-by-age.md) | Train for equal opportunity by age, and publish the gap that remains | accepted |

@@ -6,10 +6,12 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 from sklearn.pipeline import Pipeline
 
+import credit_risk.select as select
 from conftest import synthetic_frame
 from credit_risk.config import load_config
+from credit_risk.explain import typical_applicant
 from credit_risk.export import export
-from credit_risk.registry import champion_version, model_metadata
+from credit_risk.registry import champion_version, load_pipeline, model_metadata
 from credit_risk.schema import FEATURES, PROTECTED
 from credit_risk.train import load_split, run
 
@@ -19,6 +21,14 @@ WEAK = [*PROTECTED, "status"]  # a model without its best feature
 
 def champion() -> str | None:
     return champion_version(MlflowClient(), NAME, "champion")
+
+
+def gap_by_age(workspace) -> None:
+    """Made-up data in which applicants under 26 ask for longer loans, whatever their outcome."""
+    frame = synthetic_frame(1200)  # enough good applicants under 26 to judge both ratios
+    young = frame["age"] < 26
+    frame.loc[young, "duration"] = (frame.loc[young, "duration"] + 20).clip(upper=72)
+    frame.to_csv(workspace.parent / "credit.csv", index=False)
 
 
 def versions() -> int:
@@ -72,6 +82,36 @@ def test_baseline_is_blocked_by_the_gates(workspace):
     assert MlflowClient().search_registered_models() == []
     tags = MlflowClient().get_run(result["run_id"]).data.tags
     assert tags["gate"] == "failed"  # rejected runs stay visible in tracking
+
+
+def test_an_approval_gap_is_a_warning_and_never_blocks(workspace):
+    gap_by_age(workspace)
+    result = run(workspace)
+    assert result["registered"] and result["promoted"]
+    assert "age under 26: approval ratio among applicants" in result["fairness_warnings"][0]
+    assert result["fairness_warnings"][-1] == "no fairer version of this model was searched"
+    tags = MlflowClient().get_run(result["run_id"]).data.tags
+    assert "below the target 0.80" in tags["fairness_warnings"] and tags["gate"] == "passed"
+
+
+def test_age_is_not_an_input_of_a_model_trained_with_the_penalty(workspace, edit, tmp_path):
+    gap_by_age(workspace)
+    edit("selection.candidates", ["logistic_regression"])
+    edit("fairness.penalties", [0, 1])
+    path = tmp_path / "selection.json"
+    choice = select.run(workspace, path)
+    path.write_text(json.dumps(choice | {"penalty": 1}))  # whatever the rule chose for this data
+    result = run(workspace, selection=path)
+    assert result["penalty"] == 1 and result["registered"]
+    assert "no fairer version of this model was searched" not in result["fairness_warnings"]
+    uri = f"models:/{NAME}@champion"
+    model, inputs = load_pipeline(uri), set(FEATURES)
+    assert set(model_metadata(uri)["features"]) == set(model.feature_names_in_) == inputs
+    names = model["preprocess"].get_feature_names_out()
+    assert model["model"].coef_.shape == (1, len(names)) and not [n for n in names if "__age" in n]
+    one = synthetic_frame(1)
+    young, old = (model.predict_proba(one.assign(age=age))[0, 1] for age in (20.0, 60.0))
+    assert young == old
 
 
 def test_a_copy_of_the_champion_is_registered_but_not_promoted(workspace):
@@ -146,7 +186,8 @@ def test_export_scores_the_example_stored_with_the_model(workspace, tmp_path):
     example = json.loads((tmp_path / "model" / "serving_input_example.json").read_text())
     row = dict(zip(example["dataframe_split"]["columns"], example["dataframe_split"]["data"][0], strict=True))
     assert set(row) == set(FEATURES)  # the made-up typical applicant, never a real one from the data
-    assert row == model_metadata(str(tmp_path / "model"))["typical"]
+    (X_train, *_), *_ = load_split(load_config(workspace))
+    assert row == typical_applicant(X_train[FEATURES])
 
 
 def test_export_without_an_example_fails_and_leaves_nothing_behind(workspace, tmp_path, monkeypatch):

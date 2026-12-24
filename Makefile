@@ -3,6 +3,7 @@ export MLFLOW_DISABLE_TELEMETRY ?= true
 ZIZMOR ?= zizmor==1.33.1
 IMAGE ?= credit-risk-api:local
 RUNS  ?= dist/runs.jsonl
+SELECTION ?= dist/selection.json
 
 .PHONY: install data train pipeline audit ui serve test lint export image smoke kind
 
@@ -16,11 +17,10 @@ test:      ; uv run pytest -q
 lint:      ; uv run ruff check . && uv run ruff format --check . && uvx $(ZIZMOR) --offline .github  # workflow security
 export:    ; uv run python -W ignore -m credit_risk.export        # champion -> dist/model
 
-pipeline:                                                         # three candidates, one champion
-	@mkdir -p $(dir $(RUNS)) && rm -f $(RUNS)
-	uv run python -W ignore -m credit_risk.train --model baseline --out $(RUNS)
-	uv run python -W ignore -m credit_risk.train --model logistic_regression --out $(RUNS)
-	uv run python -W ignore -m credit_risk.train --model gradient_boosting --out $(RUNS)
+pipeline:                                                         # choose one of three candidates, then release it
+	@mkdir -p $(dir $(RUNS)) && rm -f $(RUNS) $(SELECTION)
+	uv run python -W ignore -m credit_risk.select --out $(SELECTION)
+	uv run python -W ignore -m credit_risk.train --selection $(SELECTION) --out $(RUNS)
 
 image: export                                                     # image with the champion inside
 	docker build -t $(IMAGE) .

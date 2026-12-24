@@ -40,6 +40,9 @@ def workspace(tmp_path, monkeypatch):
     params = yaml.safe_load((ROOT / "params.yaml").read_text())
     params["data"].update(path=str(tmp_path / "credit.csv"), sha256=None)
     params["model"]["type"] = "logistic_regression"  # a test that needs another model says so
+    params["selection"].update(folds=3, repeats=2)  # enough to test the rules, and quick
+    params["model"]["gradient_boosting"]["n_estimators"] = 20
+    params["fairness"]["penalties"] = [0, 0.3]
     path = tmp_path / "params.yaml"
     path.write_text(yaml.safe_dump(params))
     uri = f"sqlite:///{tmp_path / 'mlflow.db'}"

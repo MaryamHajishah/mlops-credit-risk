@@ -37,16 +37,18 @@ def test_each_decision_comes_with_its_reasons(api, workspace):
     risky, safe = (api.post("/predict", json=body).json() for body in (RISKY, SAFE))
     names = [r["feature"] for r in risky["reasons"]]
     assert 1 <= len(names) <= 3 and names[0] in {"duration", "status"}
+    assert all(set(r) == {"feature", "value", "effect"} for r in risky["reasons"])
     assert not set(names) & set(PROTECTED)  # a protected attribute can never be a reason
     effects = [r["effect"] for r in risky["reasons"]]
     assert effects == sorted(effects, reverse=True) and all(e > 0 for e in effects)
     assert safe["reasons"] == [] or safe["reasons"][0]["effect"] < risky["reasons"][0]["effect"]
 
 
-def test_a_model_trained_before_reasons_existed_still_serves(api, workspace, monkeypatch):
+def test_a_model_without_the_stored_distributions_still_serves(api, workspace, monkeypatch):
     run(workspace)
     meta = serve.model_metadata(f"models:/{NAME}/1")
-    monkeypatch.setattr(serve, "model_metadata", lambda _: {k: v for k, v in meta.items() if k != "typical"})
+    assert meta.pop("distributions")
+    monkeypatch.setattr(serve, "model_metadata", lambda _: meta)
     body = api.post("/predict", json=RISKY).json()
     assert body["decision"] == "review" and body["reasons"] == []
 

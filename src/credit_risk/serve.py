@@ -87,8 +87,7 @@ Applicant = create_model(
 class Reason(BaseModel):
     feature: str
     value: float | str
-    typical: float | str
-    effect: float = Field(description="How much lower the default probability is with the typical value")
+    effect: float = Field(description="How much this answer raises the default probability")
 
 
 class Prediction(BaseModel):
@@ -98,7 +97,7 @@ class Prediction(BaseModel):
     threshold: float
     model_version: str
     reasons: list[Reason] = Field(
-        description="Up to 3 answers that raise the risk most compared with a typical applicant"
+        description="Up to 3 answers that raise the risk most above that of the average applicant"
     )
 
 
@@ -109,7 +108,7 @@ class LoadedModel:
     threshold: float
     features: list[str]
     reference: dict
-    typical: dict  # empty for models trained before decision reasons existed
+    distributions: dict  # empty for models trained before they were stored: such a model gives no reasons
 
 
 def flavor(uri: str) -> dict:
@@ -129,7 +128,7 @@ def load_model(uri: str, version: str) -> LoadedModel:
         threshold=meta.get("threshold", LEGACY_THRESHOLD),
         features=features,
         reference=meta.get("reference", {}),
-        typical=meta.get("typical", {}),
+        distributions=meta.get("distributions", {}),
     )
 
 
@@ -192,7 +191,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="credit-risk", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="credit-risk", version="0.5.0", lifespan=lifespan)
 
 
 @app.exception_handler(RequestValidationError)
@@ -234,7 +233,7 @@ def predict(applicant: Applicant) -> Prediction:
     with LATENCY.time():
         frame = pd.DataFrame([applicant.model_dump()])[model.features]
         probability = float(model.pipeline.predict_proba(frame)[0, 1])
-        why = reasons(model.pipeline, frame, model.typical) if model.typical else []
+        why = reasons(model.pipeline, frame, model.distributions) if model.distributions else []
     prediction = Prediction(
         request_id=str(uuid.uuid4()),
         default_probability=round(probability, 4),

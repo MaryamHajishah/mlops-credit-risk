@@ -4,9 +4,11 @@ import pytest
 
 from credit_risk.config import Costs, Gates
 from credit_risk.evaluate import (
+    attribute_ratio,
     cost_per_row,
     failed_gates,
     fairness_audit,
+    fairness_warnings,
     metrics,
     paired_bootstrap,
     trivial_cost,
@@ -76,14 +78,24 @@ def applicants(n: int = 1) -> pd.DataFrame:
 
 
 def test_fairness_audit():
-    frame = applicants()  # 8 rows, ages 20 and 40 in turn
-    y = [1, 0, 0, 0, 0, 0, 0, 0]
-    audit = fairness_audit(frame, y, proba=[0.9, 0.1] + [0.1] * 6, threshold=0.5)
-    age = audit[audit.attribute == "age"].set_index("group")
-    assert age["n"].to_dict() == {"26 and over": 4, "under 26": 4}
-    assert age.loc["under 26", "approval_rate"] == 0.75 and age.loc["26 and over", "approval_rate"] == 1
-    assert age.loc["under 26", "ratio"] == 0.75 and age.loc["26 and over", "ratio"] == 1
-    assert age.loc["under 26", "bad_rate"] == 0.25 and age.loc["under 26", "approval_rate_if_good"] == 1
+    frame = applicants(25)  # 25 applicants aged 20, then 25 aged 40, for each of the four statuses
+    young = (frame["age"] == 20).to_numpy()
+    y = np.where(young & (np.arange(200) % 25 < 5), 1, 0)  # 20 of the 100 younger ones are bad
+    proba = np.where(young & (np.arange(200) % 25 < 10), 0.9, 0.1)  # 40 of them go to review
+    age = fairness_audit(frame, y, proba, threshold=0.5).set_index("group").loc[["under 26", "26 and over"]]
+    assert age["n"].tolist() == [100, 100] and age["n_good"].tolist() == [80, 100]
+    assert age["bad_rate"].tolist() == pytest.approx([0.2, 0])
+    assert age["approval_rate"].tolist() == [0.6, 1] and age["ratio"].tolist() == [0.6, 1]
+    assert age["approval_rate_if_good"].tolist() == [0.75, 1]
+    assert age["ratio_if_good"].tolist() == [0.75, 1]
+    assert age["predicted_risk"].tolist() == pytest.approx([0.42, 0.1])  # 40 at 0.9 and 60 at 0.1
+
+
+def test_rates_are_averaged_over_repeats():
+    frame = applicants(25)
+    first = np.where(frame["age"] == 20, 0.9, 0.1)  # nobody under 26 is approved, then everybody is
+    audit = fairness_audit(frame, [0] * 200, np.column_stack([first, np.full(200, 0.1)]), 0.5)
+    assert audit.set_index("group").loc["under 26", ["approval_rate", "ratio"]].tolist() == [0.5, 0.5]
 
 
 def test_the_audit_has_no_sex_group():
@@ -96,10 +108,52 @@ def test_the_audit_has_no_sex_group():
     assert not set(audit["group"]) & {"female", "male"}
 
 
-def test_a_small_group_is_marked():
+def test_a_small_group_is_shown_but_has_no_ratio():
     audit = fairness_audit(applicants(25), [0] * 200, [0.1] * 200, 0.5).set_index(["attribute", "group"])
     assert (audit.loc["personal_status", "n"] == 50).all()
-    assert not audit["too_small"].any()  # 50 rows are enough
+    assert not audit["too_small"].any() and (audit["ratio"] == 1).all()  # 50 rows are enough
     audit = fairness_audit(applicants(25).iloc[1:], [0] * 199, [0.1] * 199, 0.5)
     small = audit[audit["too_small"]]
     assert small["n"].tolist() == [49] and small["attribute"].tolist() == ["personal_status"]
+    assert small["approval_rate"].tolist() == [1] and small["ratio"].isna().all()
+
+
+def test_a_small_group_is_never_the_reference():
+    frame = applicants(25)
+    frame["foreign_worker"] = ["yes"] * 49 + ["no"] * 151
+    proba = np.where((frame["foreign_worker"] == "yes") | (np.arange(200) % 2 == 0), 0.1, 0.9)
+    audit = fairness_audit(frame, [0] * 200, proba, 0.5)
+    foreign = audit[audit["attribute"] == "foreign_worker"].set_index("group")
+    assert foreign.loc["yes", "approval_rate"] == 1 and foreign.loc["no", "approval_rate"] < 0.51
+    assert foreign.loc["no", "ratio"] == 1  # the higher rate comes from 49 people, so it is not used
+
+
+def test_the_second_ratio_counts_good_applicants():
+    y = np.where(np.arange(200) == 0, 1, 0)  # one bad applicant leaves 49 good ones with that status
+    audit = fairness_audit(applicants(25), y, [0.1] * 200, 0.5)
+    small = audit[audit["too_small_if_good"]]
+    assert not audit["too_small"].any()
+    assert small["n"].tolist() == [50] and small["n_good"].tolist() == [49]
+    assert small["ratio"].tolist() == [1] and small["ratio_if_good"].isna().all()
+
+
+def gaps(ratio, ratio_if_good, searched=True):
+    row = {"attribute": "age", "group": "g", "ratio": ratio, "ratio_if_good": ratio_if_good}
+    return fairness_warnings(pd.DataFrame([row]), 0.8, searched)
+
+
+def test_a_ratio_below_the_target_is_a_warning():
+    assert gaps(0.8, 0.8) == []  # the target itself is enough
+    assert gaps(np.nan, np.nan) == []  # too small to judge
+    assert len(gaps(0.79999, 0.9)) == 1 and "among applicants" in gaps(0.79999, 0.9)[0]
+    assert len(gaps(0.9, 0.79)) == 1 and "among good applicants" in gaps(0.9, 0.79)[0]
+
+
+def test_a_warning_says_when_no_fairer_version_was_searched():
+    assert gaps(0.7, 0.9, searched=False)[-1] == "no fairer version of this model was searched"
+    assert gaps(0.9, 0.9, searched=False) == []
+
+
+def test_the_ratio_of_an_attribute_needs_every_group_to_be_judged():
+    audit = pd.DataFrame({"attribute": ["age", "age", "x"], "ratio_if_good": [1.0, 0.7, np.nan]})
+    assert attribute_ratio(audit, "age") == 0.7 and np.isnan(attribute_ratio(audit, "x"))

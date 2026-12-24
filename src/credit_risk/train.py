@@ -1,4 +1,4 @@
-"""Validate, train, evaluate, gate, register, promote. One call is one MLflow run."""
+"""Validate, train one model, evaluate, gate, register, promote. One call is one MLflow run."""
 
 import argparse
 import json
@@ -19,11 +19,20 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from .config import Model, load_config
+from .config import Config, Model, load_config
 from .data import SOURCE_PAGE, fingerprint, load
-from .evaluate import cost_per_row, failed_gates, fairness_audit, metrics
-from .explain import typical_applicant
+from .evaluate import (
+    YOUNG,
+    cost_per_row,
+    failed_gates,
+    fairness_audit,
+    fairness_warnings,
+    metrics,
+    out_of_fold,
+)
+from .explain import answer_distributions, typical_applicant
 from .monitor import build_reference
+from .penalty import fit_penalised
 from .registry import TRUSTED_TYPES, promote_if_better
 from .schema import CATEGORICAL, COLUMNS, NUMERIC, POSITIVE, TARGET
 from .validate import DataValidationError, validate
@@ -62,11 +71,46 @@ def load_split(cfg):
     return split, stats, sha, df
 
 
-def run(params_path: str | Path = "params.yaml", model_type: str | None = None) -> dict:
+def fitter(cfg: Model, applicants: pd.DataFrame, features: list[str], penalty: float | None = None):
+    """A function that fits this model on rows of `applicants`. Age is looked up for the penalty only."""
+
+    def fit(X: pd.DataFrame, y: pd.Series) -> Pipeline:
+        model = build_model(cfg, features)
+        if penalty is None:
+            return model.fit(X, y)
+        return fit_penalised(model, X, y, applicants.loc[X.index, "age"] < YOUNG, penalty)
+
+    return fit
+
+
+def chosen_model(path: str | Path, cfg: Config, sha: str) -> tuple[str, float | None]:
+    """The model type and penalty that credit_risk.select chose, or an error if they are not about this run.
+
+    The penalty is None if no fairer version was searched, which is the case for every type but logistic
+    regression."""
+    if not Path(path).exists():
+        raise ValueError(f"{path} is missing: run `python -m credit_risk.select` first")
+    choice = json.loads(Path(path).read_text())
+    if choice["dataset_sha256"] != sha:
+        raise ValueError(f"{path} was made with other data: run `python -m credit_risk.select` again")
+    if choice["settings"] != cfg.selection_settings():
+        raise ValueError(f"{path} was made with other settings: run `python -m credit_risk.select` again")
+    return choice["chosen"], choice["penalty"]
+
+
+def run(
+    params_path: str | Path = "params.yaml",
+    model_type: str | None = None,
+    selection: str | Path | None = None,
+) -> dict:
+    """Train model_type, or the model and penalty in the selection file, or the one in the params file."""
     cfg = load_config(params_path)
     if model_type:
         cfg.model.type = model_type
     (X_train, X_test, y_train, y_test), stats, sha, df = load_split(cfg)
+    penalty = None
+    if selection:
+        cfg.model.type, penalty = chosen_model(selection, cfg, sha)
     features = [c for c in COLUMNS if c not in cfg.features.exclude]
     threshold = cfg.costs.threshold
 
@@ -81,6 +125,7 @@ def run(params_path: str | Path = "params.yaml", model_type: str | None = None) 
                 "random_state": cfg.data.random_state,
                 "excluded": ",".join(cfg.features.exclude),
                 "threshold": round(threshold, 4),
+                "penalty": penalty,
             }
         )
         mlflow.set_tag("dataset_sha256", sha)
@@ -89,15 +134,23 @@ def run(params_path: str | Path = "params.yaml", model_type: str | None = None) 
             context="training",
         )
 
-        model = build_model(cfg.model, features).fit(X_train[features], y_train)
+        # The groups are measured on the training rows, by models that did not see them: the held-out rows
+        # have too few applicants under 26. The result is a warning and not a gate.
+        fit = fitter(cfg.model, X_train, features, penalty)
+        folds = (cfg.selection.folds, cfg.selection.repeats, cfg.data.random_state)
+        audit = fairness_audit(
+            X_train, y_train, out_of_fold(fit, X_train[features], y_train, *folds), threshold
+        )
+        warnings = fairness_warnings(audit, cfg.fairness.target_ratio, penalty is not None)
+
+        model = fit(X_train[features], y_train)
         proba = model.predict_proba(X_test[features])[:, 1]
         scores = metrics(y_test, proba, threshold, cfg.costs)
-        audit = fairness_audit(X_test, y_test, proba, threshold)
         mlflow.log_metrics(scores)
         mlflow.log_table(audit, "fairness_audit.json")
 
         # Everything serving needs travels inside the model: threshold, features, drift reference, and
-        # the typical applicant that decision reasons are measured against.
+        # the distribution of each answer that decision reasons are measured against.
         train_scores = pd.Series(model.predict_proba(X_train[features])[:, 1])
         typical = typical_applicant(X_train[features])
         logged = mlflow.sklearn.log_model(
@@ -116,14 +169,20 @@ def run(params_path: str | Path = "params.yaml", model_type: str | None = None) 
                 "threshold": threshold,
                 "features": features,
                 "reference": build_reference(X_train[features], train_scores),
-                "typical": typical,
+                "distributions": answer_distributions(X_train[features]),
             },
         )
 
         result = {"model": cfg.model.type, "run_id": active.info.run_id, **scores}
         result |= {"registered": False, "promoted": False, "version": None}
+        result |= {
+            "penalty": penalty,
+            "fairness_warnings": warnings,
+            "fairness": json.loads(audit.to_json(orient="records")),
+        }
         failures = failed_gates(scores, cfg.gates)
         mlflow.set_tag("gate", "failed" if failures else "passed")
+        mlflow.set_tag("fairness_warnings", "; ".join(warnings) or "none")
         if failures:
             result["reason"] = "gate failed: " + "; ".join(failures)
         else:
@@ -150,11 +209,13 @@ def run(params_path: str | Path = "params.yaml", model_type: str | None = None) 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--params", default="params.yaml")
-    parser.add_argument("--model", help="override model.type from the params file")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--model", help="override model.type from the params file")
+    source.add_argument("--selection", help="train the model chosen in this file from credit_risk.select")
     parser.add_argument("--out", help="append the result to this JSON lines file")
     args = parser.parse_args()
     logging.getLogger("mlflow").setLevel(logging.ERROR)  # keep the output to the decision
-    result = run(args.params, args.model)
+    result = run(args.params, args.model, args.selection)
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         with open(args.out, "a") as f:
@@ -165,6 +226,8 @@ def main() -> None:
         f"  roc_auc {result['roc_auc']:.3f}  brier_skill {result['brier_skill']:.3f}  "
         f"cost {result['cost']:.3f} (no model: {result['trivial_cost']:.3f})"
     )
+    for warning in result["fairness_warnings"]:
+        print(f"  warning: {warning}")
 
 
 if __name__ == "__main__":
