@@ -1,12 +1,14 @@
 """Typed view of params.yaml. A wrong key or value fails before any training starts."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .schema import COLUMNS, PROTECTED
+
+ModelType = Literal["baseline", "logistic_regression", "gradient_boosting"]  # from simplest to most complex
 
 
 class _Strict(BaseModel):
@@ -35,12 +37,26 @@ class Features(_Strict):
 
 
 class Model(_Strict):
-    type: Literal["baseline", "logistic_regression", "gradient_boosting"]
+    type: ModelType
     logistic_regression: dict = {}
     gradient_boosting: dict = {}
 
     def hyperparameters(self) -> dict:
         return {} if self.type == "baseline" else getattr(self, self.type)
+
+
+class Selection(_Strict):
+    candidates: list[ModelType] = Field(min_length=1)
+    folds: int = Field(ge=2)
+    repeats: int = Field(ge=1)
+
+    @field_validator("candidates")
+    @classmethod
+    def _simplest_first(cls, candidates: list[str]) -> list[str]:
+        """The order decides a tie, so a list in another order would choose another model."""
+        if candidates != [kind for kind in get_args(ModelType) if kind in candidates]:
+            raise ValueError(f"list each candidate once, in this order: {', '.join(get_args(ModelType))}")
+        return candidates
 
 
 class Costs(_Strict):
@@ -59,6 +75,20 @@ class Gates(_Strict):
     min_brier_skill: float
 
 
+class Fairness(_Strict):
+    attribute: Literal["age"]
+    target_ratio: float = Field(gt=0, le=1)
+    penalties: list[float] = Field(min_length=1)
+
+    @field_validator("penalties")
+    @classmethod
+    def _no_penalty_first(cls, penalties: list[float]) -> list[float]:
+        """Without the 0, the price of a penalty could not be seen."""
+        if penalties[0] != 0 or penalties != sorted(set(penalties)):
+            raise ValueError("list 0 first, then larger penalties in rising order")
+        return penalties
+
+
 class Promotion(_Strict):
     registered_model: str
     alias: str
@@ -69,9 +99,22 @@ class Config(_Strict):
     data: Data
     features: Features
     model: Model
+    selection: Selection
     costs: Costs
     gates: Gates
+    fairness: Fairness
     promotion: Promotion
+
+    def selection_settings(self) -> dict:
+        """Every setting the choice of a model and a penalty depends on, as plain JSON values."""
+        return {
+            "data": self.data.model_dump(mode="json", include={"test_size", "random_state"}),
+            "features": self.features.model_dump(mode="json"),
+            "model": self.model.model_dump(mode="json", exclude={"type"}),
+            "selection": self.selection.model_dump(mode="json"),
+            "fairness": self.fairness.model_dump(mode="json"),
+            "costs": self.costs.model_dump(mode="json"),
+        }
 
 
 def load_config(path: str | Path = "params.yaml") -> Config:

@@ -6,6 +6,29 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+### Changed
+
+- **Breaking:** a reason in the response of `/predict` has no `typical` field any more, and `effect` is measured against the average over all applicants instead of the most common answer. An answer that is average or better is never a reason ([record 0020](docs/decisions/0020-give-reasons-against-the-average-applicant.md)). A model trained by an earlier version still serves, with no reasons.
+- `make pipeline` chooses one of three candidates by repeated cross-validation on the training rows and trains only that one. A tie goes to the simpler model ([record 0019](docs/decisions/0019-choose-the-candidate-by-cross-validation.md)). The champion is still a logistic regression.
+- The held-out cost of the released model is 0.670 per applicant. It was 0.570 without the penalty.
+- The fairness audit gives no ratio for a group under 50 rows and never uses such a group as the reference. It also reports the ratio among good applicants.
+- Each training run measures the audit on out-of-fold decisions for the training rows instead of the held-out rows, and `make audit` averages its group figures over the same repeats as the model choice.
+- Locked update: uvicorn 0.58.0, which is also the new minimum version.
+
+### Added
+
+- A logistic regression is trained with a penalty on the approval gap by age among good applicants. Its strength is chosen by cross-validation on the training rows. Age is used in training only, and the API still refuses it ([record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md)).
+- An approval ratio below 0.80 is a warning in the run, its MLflow tags and the job summary. It does not block a release.
+- The audit shows the mean predicted risk of each group next to the observed one.
+- `python -m credit_risk.select`, and the settings `selection` and `fairness` in `params.yaml`.
+- The job summary in CI shows the choice of the model and of the penalty, the warnings and the approval rates by group.
+
+### Fixed
+
+- Publishing waits until the registry returns the pushed digest. Signing failed once because it started 2 seconds after the push.
+
 ## [0.4.0] - 2026-12-23
 
 ### Changed
@@ -104,7 +127,8 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 - Data validation, training with MLflow tracking, a gate on ROC AUC and a model registry with a `champion` alias.
 - A FastAPI service that serves the champion, a Dockerfile, tests on synthetic data and a CI workflow.
 
-[Unreleased]: https://github.com/MaryamHajishah/mlops-credit-risk/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/MaryamHajishah/mlops-credit-risk/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.5.0
 [0.4.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.4.0
 [0.3.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.3.0
 [0.2.0]: https://github.com/MaryamHajishah/mlops-credit-risk/commit/70ddd7f

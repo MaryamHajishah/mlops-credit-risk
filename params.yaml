@@ -13,6 +13,11 @@ model:
   logistic_regression: {C: 1.0, max_iter: 1000}
   gradient_boosting: {n_estimators: 200, learning_rate: 0.05, max_depth: 3}
 
+selection:                    # python -m credit_risk.select, on the training rows only
+  candidates: [baseline, logistic_regression, gradient_boosting]   # from simplest to most complex
+  folds: 5
+  repeats: 10                 # the splits use data.random_state
+
 costs:                        # the cost matrix published with the dataset
   false_approve: 5            # approving an applicant who defaults
   false_review: 1             # sending a good applicant to review
@@ -21,6 +26,11 @@ gates:                        # a model that fails any gate is logged but never 
   min_roc_auc: 0.70           # it ranks applicants better than this
   min_brier_skill: 0.10       # its probabilities beat always predicting the base rate
                               # it must also cost less than approving everyone and reviewing everyone
+
+fairness:                     # for a logistic regression, on the same folds as the selection
+  attribute: age              # used in training only: the model never gets it as an input
+  target_ratio: 0.80          # approval ratio among good applicants. A lower one is a warning, never a gate
+  penalties: [0, 0.03, 0.1, 0.3, 1]
 
 promotion:
   registered_model: credit-risk-sgc   # a champion trained on the earlier columns cannot score these

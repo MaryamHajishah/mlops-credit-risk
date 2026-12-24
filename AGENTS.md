@@ -24,7 +24,7 @@ Run `make lint` and `make test` before a pull request.
 - `make install`: create `.venv` from `uv.lock`
 - `make data`: download and fingerprint the dataset
 - `make train`: one run with the model in `params.yaml`
-- `make pipeline`: train three candidates and promote one champion
+- `make pipeline`: choose one of three candidates and a fairness penalty by cross-validation, train the model and promote it if it is better
 - `make audit`: cost, stability and fairness tables
 - `make ui`: MLflow at http://localhost:5000
 - `make serve`: the API at http://localhost:8000
@@ -52,4 +52,6 @@ Run `make lint` and `make test` before a pull request.
 
 - scikit-learn 1.7, pandas 2 and Python 3.12 are held on purpose. See records [0014](docs/decisions/0014-move-to-python-3-13.md), [0015](docs/decisions/0015-move-to-pandas-3.md) and [0016](docs/decisions/0016-move-to-a-newer-scikit-learn.md).
 - A new model that passes the gates is still refused if it does not beat the champion. That is the expected result, see [record 0003](docs/decisions/0003-promote-on-cost-with-a-paired-bootstrap.md).
+- The model is chosen on the training rows only, and a tie goes to the simpler one. Never use the held-out rows to choose, see [record 0019](docs/decisions/0019-choose-the-candidate-by-cross-validation.md).
+- Age is used in training only, for the penalty of a logistic regression. The penalty is chosen on the training rows, on the folds of the model choice. Never make age an input of the model or the API. A ratio below 0.80 is a warning and never blocks a release, see [record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md).
 - Sex is not recoverable from the data. Never derive it, see [record 0018](docs/decisions/0018-audit-only-groups-the-data-can-recover.md).

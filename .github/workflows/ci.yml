@@ -48,12 +48,40 @@ jobs:
         run: |
           uv run python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
+          choice = json.load(open("dist/selection.json"))
+          print("### Model choice, by cross-validation on the training rows\n")
+          print("| candidate | cost per applicant | difference to the best | standard error | chosen |")
+          print("|---|---|---|---|---|")
+          for c in choice["candidates"]:
+              print(f"| {c['candidate']} | {c['cost']:.3f} | {c['difference']:.3f} | {c['standard_error']:.3f} "
+                    f"| {'yes' if c['chosen'] else ''} |")
+          if choice["penalties"]:
+              print("\n### Penalty on the gap by age, on the same folds\n")
+              print("| penalty | cost per applicant | difference to the cheapest | standard error | ROC AUC "
+                    "| approval ratio | ratio among good applicants | chosen |")
+              print("|---|---|---|---|---|---|---|---|")
+              for p in choice["penalties"]:
+                  a, b = (f"{v:.3f}" if v is not None else "too small" for v in (p["ratio"], p["ratio_if_good"]))
+                  print(f"| {p['penalty']:g} | {p['cost']:.3f} | {p['difference']:.3f} | {p['standard_error']:.3f} "
+                        f"| {p['roc_auc']:.3f} | {a} | {b} | {'yes' if p['chosen'] else ''} |")
+          print("\n### Release, on the held-out rows\n")
           print("| model | ROC AUC | Brier skill | cost per applicant | registered | promoted | decision |")
           print("|---|---|---|---|---|---|---|")
           for line in open("dist/runs.jsonl"):
               r = json.loads(line)
               print(f"| {r['model']} | {r['roc_auc']:.3f} | {r['brier_skill']:.3f} | {r['cost']:.3f} "
                     f"| {r['registered']} | {r['promoted']} | {r['reason']} |")
+              for warning in r["fairness_warnings"]:
+                  print(f"\n**Warning:** {warning}")
+              print("\n### Approval by group, out of fold on the training rows\n")
+              print("| group | size | approval rate | ratio | good applicants | approval rate | ratio "
+                    "| predicted risk | observed |")
+              print("|---|---|---|---|---|---|---|---|---|")
+              for g in r["fairness"]:
+                  a, b = (f"{v:.3f}" if v is not None else "too small" for v in (g["ratio"], g["ratio_if_good"]))
+                  print(f"| {g['attribute']}: {g['group']} | {g['n']} | {g['approval_rate']:.3f} | {a} "
+                        f"| {g['n_good']} | {g['approval_rate_if_good']:.3f} | {b} "
+                        f"| {g['predicted_risk']:.3f} | {g['bad_rate']:.3f} |")
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: champion, path: dist/, if-no-files-found: error}
@@ -120,8 +148,19 @@ jobs:
             docker push "$name:$tag"
           done
           pushed=$(docker inspect --format '{{index .RepoDigests 0}}' "$name:$GITHUB_SHA")
+          digest=${pushed#*@}
+          # The registry can answer 404 for a digest it has just received, and the signing steps need it.
+          for try in {1..12}; do
+            docker manifest inspect "$name@$digest" > /dev/null && break
+            if [ "$try" = 12 ]; then
+              echo "::error::$name@$digest was pushed, but the registry still does not return it"
+              exit 1
+            fi
+            echo "try $try of 12: the registry does not return $digest yet"
+            sleep 5
+          done
           echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "digest=${pushed#*@}" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       # Anyone can check where the image came from: gh attestation verify oci://IMAGE -R OWNER/REPO
       - name: Sign build provenance (SLSA)
         if: steps.publish.outcome == 'success'
