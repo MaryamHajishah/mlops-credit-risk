@@ -34,7 +34,7 @@ jobs:
       - run: uv sync --locked --all-extras
       - run: make lint
       - run: uv run pytest -q --cov=credit_risk --cov=scripts --cov-report=term --cov-fail-under=85
-      - name: Put back repaired faults, one at a time, and fail if the tests miss one
+      - name: Plant twelve faults, one at a time, and fail if the tests miss one
         run: make faults
 
   train:

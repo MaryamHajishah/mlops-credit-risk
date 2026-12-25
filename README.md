@@ -27,7 +27,7 @@ make install demo
    Export, manifest, audit and live API name the same winner. 120 of 120 live decisions match.
 ```
 
-The applicants are made up. Nothing is downloaded except the Python packages, and the command fails if anything disagrees. `make faults` then puts ten repaired faults back, one at a time, and fails if the tests miss one.
+The applicants are made up. Nothing is downloaded except the Python packages, and the command fails if anything disagrees. `make faults` plants twelve faults, one at a time, and fails if the tests miss one. This project really had seven of them. The other five are new and attack the main claim.
 
 [![CI](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml)
 

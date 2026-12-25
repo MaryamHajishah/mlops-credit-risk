@@ -35,7 +35,7 @@ The aim is that good applicants are approved at the same rate in both age groups
 
 What remains is published as warnings, and none of them blocks a release ([figures by group](RESULTS.md#decisions-by-group-make-pipeline)):
 
-- Good applicants under 26 are approved at 0.807 of the rate of the older ones. There are only 83 of them, and the 95% interval is 0.61 to 1.01, so the target is not shown to be met. Among all applicants the ratio is 0.750.
+- Good applicants under 26 are approved at 0.807 of the rate of the older ones. There are only 83 of them, and the 95% interval was 0.61 to 1.01 (earlier: the [results](RESULTS.md) say what that means), so the target is not shown to be met. Among all applicants the ratio is 0.750.
 - The penalty also approves more applicants under 26 who do not repay: 0.171 of 63 people, against 0.119 without it.
 - "Female: single" good applicants are approved at 0.794 of the highest rate, down from 0.856 without the penalty. They are 58 people.
 - The model underestimates the risk of applicants under 26 (0.342 predicted, 0.432 observed) and of "female: non-single or male: single" (0.293 and 0.366). It overestimates that of "male: married/widowed" (0.313 and 0.262).

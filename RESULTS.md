@@ -118,9 +118,12 @@ In version 1.1.0 the median response took 13.5 to 14.0 ms on a busy laptop.
 
 PSI measures change from the training data. For 400 applicants from the same dataset the highest was 0.020 (exit code 0). With amounts x1.8 and durations +12 months it was 2.368 (exit code 1). Most of the first sample is training data, so it only shows that the check stays quiet. [How to run it](docs/runbook.md#check-for-drift).
 
+## Roll back
+
+CI rolled out the released image on a local Kubernetes cluster (kind), replaced it with another one and went back. After each step both replicas had the right image and model. This passed on `main` on 25 December 2026 ([run 51845653645](https://github.com/MaryamHajishah/mlops-credit-risk/actions/runs/51845653645), job `image`). [How to do it](docs/runbook.md#roll-back).
+
 ## Not run
 
-- A roll back of the deployed image, until the step in CI has passed ([runbook](docs/runbook.md#roll-back)).
 - A remote MLflow server.
 - A cloud or multi-node cluster.
 - Automatic retraining.

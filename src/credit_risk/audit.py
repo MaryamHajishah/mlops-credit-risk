@@ -130,7 +130,7 @@ def run(
     chosen = cfg.model_copy(update={"model": cfg.model.model_copy(update={"type": kind})})
     recipe = recipe_of(chosen, features, penalty, sha)
     if not stored.recipe:
-        relation = "the released model was stored without its recipe, so nothing below is claimed for it"
+        relation = "the released model was stored without its recipe, so it may come from another recipe"
     elif stored.recipe == recipe:
         relation = "the same recipe as the released model"
     else:

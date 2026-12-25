@@ -21,7 +21,7 @@ An outside review found that a refused model could appear in the report about th
 ### Added
 
 - `make demo`: on made-up data a weaker model is refused and a better one is accepted. Each time export, manifest, audit and live API have to name the same winner.
-- `make faults`: ten faults that this version repaired are put back one at a time, and the tests have to catch each one. CI runs it.
+- `make faults`: twelve faults are planted one at a time, and the tests have to catch each one. Seven are faults that this project really had and this version repaired. Five are new and attack the main claim. CI runs it.
 - `dist/manifest.json`, the release manifest: incumbent, challenger, winner and outcome, with runs, file hashes, exact thresholds and held-out decisions. The recipe and its out-of-fold figures are stored inside each new model.
 - The tests of the outside review, as [test_release_contracts.py](tests/test_release_contracts.py), and tests of each outcome of a release, the scripts and the deployment.
 - CI deploys one image, replaces it and goes back, and checks the image and the model of every replica.

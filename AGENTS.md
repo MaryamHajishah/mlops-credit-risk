@@ -18,7 +18,7 @@ Run `make lint` and `make test` before a pull request.
 - `make train`: an experiment with the model in `params.yaml`. It never changes the registry
 - `make pipeline`: choose a model and a fairness penalty, train it, promote it if it is better
 - `make audit`: the exported model against the policies without a model
-- `make faults`: put back ten repaired faults, one at a time, and check that the tests catch each one
+- `make faults`: plant twelve faults, one at a time, and check that the tests catch each one. Seven are faults this project really had, and five are new
 - `make ui`: MLflow at http://localhost:5000
 - `make serve`: the API at http://localhost:8000
 - `make test`: the tests, on synthetic data

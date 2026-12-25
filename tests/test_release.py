@@ -193,7 +193,7 @@ def test_a_model_without_a_recipe_borrows_no_figures(steps):
     assert winner["recipe"] == winner["development"] == winner["recipe_sha256"] == release.UNAVAILABLE
     steps.capsys.readouterr()
     audit.run(steps.params, steps.selection, model=steps.model)
-    assert "stored without its recipe, so nothing below is claimed for it" in steps.capsys.readouterr().out
+    assert "stored without its recipe, so it may come from another recipe" in steps.capsys.readouterr().out
 
 
 def test_the_manifest_refuses_files_that_the_last_run_did_not_name(steps):

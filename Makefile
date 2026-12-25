@@ -17,7 +17,7 @@ train:     ; uv run python -m credit_risk.train                   # an experimen
 ui:        ; uv run mlflow ui --backend-store-uri $(MLFLOW_TRACKING_URI)
 serve:     ; uv run uvicorn credit_risk.serve:app
 test:      ; uv run pytest -q
-faults:    ; uv run python scripts/planted_faults.py              # put back repaired faults: the tests must see them
+faults:    ; uv run python scripts/planted_faults.py              # plant twelve faults: the tests must see each one
 lint:      ; uv run ruff check . && uv run ruff format --check . && uvx $(ZIZMOR) --offline .github  # workflow security
 
 pipeline:                                                         # choose a model, then release it if it is better

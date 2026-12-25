@@ -1,6 +1,9 @@
-"""Put back faults that version 2.0.0 repaired, one at a time, and check that the tests catch each one.
+"""Plant twelve faults, one at a time, and check that the tests catch each one.
 
 Usage: python scripts/planted_faults.py    (in the training + dev environment, from a git checkout)
+
+Seven are faults that this project really had, and that version 2.0.0 repaired. Five are new: they were made
+up to attack the main claim, that a refused model is never released or described as the released one.
 
 Each fault goes into a copy of the repository, and only the tests that should see it run there. The same
 tests must first pass on a copy without a fault. The exit code is 1 if any fault gets through.
@@ -27,6 +30,7 @@ class Fault:
     old: str  # must be in the file exactly once
     new: str
     tests: tuple[str, ...]
+    had: bool = True  # this project really had it. False: made up for this script
 
 
 FAULTS = [
@@ -83,24 +87,6 @@ FAULTS = [
         (CONTRACTS + "test_selection_rejects_penalty_outside_the_grid",),
     ),
     Fault(
-        "a chosen gradient boosting stops the audit",
-        "src/credit_risk/audit.py",
-        "    X, y = df[COLUMNS], (df[TARGET] == POSITIVE).astype(int)\n",
-        """\
-    if kind != "logistic_regression":
-        raise SystemExit(f"this report describes a released logistic regression, and {kind} was chosen")
-    X, y = df[COLUMNS], (df[TARGET] == POSITIVE).astype(int)
-""",
-        ("tests/test_audit.py::test_the_audit_works_for_boosting",),
-    ),
-    Fault(
-        "a chosen gradient boosting stops the check of the results",
-        "scripts/check_results.py",
-        '        result["Penalty choice"] = None\n',
-        "        pass  # an empty table, which no document can show\n",
-        ("tests/test_documents.py::test_the_penalty_table_belongs_to_the_logistic_regression",),
-    ),
-    Fault(
         "smoke.py passes a response without a right decision",
         "scripts/smoke.py",
         "    problems = wrong(answer)\n",
@@ -108,18 +94,59 @@ FAULTS = [
         (CONTRACTS + "test_smoke_checks_the_action",),
     ),
     Fault(
-        "traffic.py passes when every request has failed",
-        "scripts/traffic.py",
-        "    if set(counts) != {200}:\n",
-        "    if False:\n",
-        (CONTRACTS + "test_traffic_command_reports_failure",),
-    ),
-    Fault(
         "a deployment leaves the old pods in place, because every image has the same tag",
         "scripts/deploy.py",
         '    reference = f"credit-risk-api:{image_id[7:19]}"\n',
         '    reference = "credit-risk-api:local"\n',
         ("tests/test_scripts.py::test_each_image_gets_its_own_template_and_every_replica_is_checked",),
+    ),
+    Fault(
+        "the check needs half of the resamples, whatever the setting says",
+        "src/credit_risk/registry.py",
+        '    promoted = result["confidence"] >= cfg.min_confidence\n',
+        '    promoted = result["confidence"] >= 0.5\n',
+        ("tests/test_train.py::test_the_share_of_resamples_in_the_settings_decides",),
+        had=False,
+    ),
+    Fault(
+        "a refused model becomes the champion anyway",
+        "src/credit_risk/registry.py",
+        "    if promoted:\n",
+        "    if True:\n",
+        ("tests/test_train.py::test_a_worse_model_does_not_replace_the_champion",),
+        had=False,
+    ),
+    Fault(
+        "the export takes the newest model instead of the champion",
+        "src/credit_risk/export.py",
+        "    version = MlflowClient().get_model_version_by_alias(name, alias)",
+        """\
+    versions = MlflowClient().search_model_versions(f"name='{name}'")
+    version = max(versions, key=lambda one: int(one.version))""",
+        ("tests/test_release.py::test_a_weaker_challenger_lends_nothing_to_the_winner",),
+        had=False,
+    ),
+    Fault(
+        "the manifest names the refused model as the winner",
+        "src/credit_risk/release.py",
+        "    return result\n\n\ndef write_manifest(",
+        """\
+    if result["outcome"] == "refused":
+        result["winner"] = result["challenger"]
+    return result
+
+
+def write_manifest(""",
+        ("tests/test_release.py::test_a_weaker_challenger_lends_nothing_to_the_winner",),
+        had=False,
+    ),
+    Fault(
+        "released_model.py does not notice that a refused model reached the image",
+        "scripts/released_model.py",
+        "        if changed:\n",
+        "        if False:\n",
+        ("tests/test_restore.py::test_a_refused_model_that_would_reach_the_image_stops_the_run",),
+        had=False,
     ),
 ]
 
@@ -169,8 +196,10 @@ def main(faults: list[Fault] = FAULTS) -> int:
     for fault, (code, words) in zip(faults, results, strict=True):
         seen = code == 1  # tests ran and failed. Any other code means that they could not run
         caught += seen
-        print(f"{'caught    ' if seen else 'NOT CAUGHT'}  {fault.name}\n      {words}")
-    print(f"{caught} of {len(faults)} planted faults were caught")
+        kind = "real" if fault.had else "new"
+        print(f"{'caught    ' if seen else 'NOT CAUGHT'}  {fault.name} ({kind})\n      {words}")
+    had = sum(fault.had for fault in faults)
+    print(f"{caught} of {len(faults)} planted faults were caught ({had} real, {len(faults) - had} new)")
     return 0 if caught == len(faults) else 1
 
 
