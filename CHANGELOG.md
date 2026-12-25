@@ -6,6 +6,26 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-25
+
+CI now compares a new model with the one that is really released, and the documents say when the model is not worth using. The released model does not change.
+
+### Added
+
+- In CI, the champion is the model of the published image. Its signature is checked first, and a missing, unsigned or unreadable model stops the run ([record 0026](docs/decisions/0026-restore-the-champion-from-the-released-image.md)).
+- CI fails if the challenger was refused and the exported model differs from the released one, or if a promoted model keeps the old version.
+- A second cost gate: the bootstrap confidence that the model costs less than no model, out of fold on the training rows, must be 0.90 or more. The setting is `gates.min_saving_confidence`, and a file without it gets that value ([record 0028](docs/decisions/0028-require-evidence-that-the-model-beats-no-model.md)).
+- `make audit` prints what the model costs for other costs of a review and other shares of bad applicants, the 95% interval of the approval ratio by age, and the effect of each of the 17 answers ([record 0027](docs/decisions/0027-say-what-a-review-is-assumed-to-cost.md)).
+- `GET /` leads to `/docs`. It answered 404.
+- A test runs the audit from start to end, and coverage no longer leaves it out.
+
+### Changed
+
+- README, model card and results say that a review of a bad applicant is counted as free, and that at 5% bad loans the released threshold would be worse than approving everyone.
+- The ratio of 0.807 by age is shown with its interval of 0.61 to 1.01. The documents no longer say that the target of 0.80 is reached.
+- The released model of 1.0.0 was published without a comparison with the one before it. The results and the model card now say so.
+- Data 2 of the ML Test Score counts as done by hand. The final score stays 2.5.
+
 ## [1.0.0] - 2026-12-25
 
 The first version with a stable interface: the request and response of `/predict`, the metric names, the keys of `params.yaml`, the `make` targets and the model format change incompatibly only with a new major version ([record 0025](docs/decisions/0025-promise-stable-interfaces-from-1-0-0.md)). It is still a demonstration and not fit for real lending. The released model and its results are those of 0.6.0, and no dependency changed.
