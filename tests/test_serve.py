@@ -3,6 +3,8 @@ import json
 import math
 import re
 import stat
+import subprocess
+import sys
 from dataclasses import replace
 
 import mlflow
@@ -12,6 +14,7 @@ from fastapi.testclient import TestClient
 from mlflow.exceptions import MlflowException
 
 import credit_risk.serve as serve
+from conftest import ROOT
 from credit_risk.export import export
 from credit_risk.schema import PROTECTED
 from credit_risk.train import run
@@ -287,3 +290,20 @@ def test_a_first_model_without_a_valid_score_is_not_ready(api, workspace, nan_mo
     nan_model("1")
     assert api.get("/ready").status_code == 503
     assert api.post("/predict", json=SAFE).status_code == 503
+
+
+def test_the_roll_back_command_of_the_readme(api, workspace, edit):
+    """Version 2 replaces version 1, then the command itself runs in a shell, next to the running API."""
+    edit("features.exclude", [*PROTECTED, "status"])
+    edit("gates.min_brier_skill", 0.0)
+    run(workspace)
+    edit("features.exclude", list(PROTECTED))
+    assert run(workspace)["promoted"]
+    assert api.post("/predict", json=SAFE).json()["model_version"] == "2"
+
+    readme = (ROOT / "README.md").read_text()
+    (command,) = re.findall(r"^MLFLOW_TRACKING_URI=.*set_registered_model_alias.*$", readme, re.M)
+    assert command.count("uv run python") == 1  # uv would build an environment, so this Python is used
+    subprocess.run(command.replace("uv run python", sys.executable), shell=True, check=True, timeout=60)
+    assert api.get("/ready").json()["model_version"] == "1"
+    assert api.post("/predict", json=SAFE).json()["model_version"] == "1"
