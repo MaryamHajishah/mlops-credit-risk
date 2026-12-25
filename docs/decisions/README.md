@@ -13,7 +13,7 @@ A record starts as proposed and becomes accepted when its decision is made. An a
 | [0007](0007-store-models-as-skops-files.md) | Store models as skops files with an allow-list of types | accepted |
 | [0008](0008-compute-drift-with-psi-in-numpy.md) | Compute drift with PSI in NumPy | accepted |
 | [0009](0009-give-reasons-by-replacing-one-answer.md) | Give reasons by replacing one answer with the typical value | superseded by [0020](0020-give-reasons-against-the-average-applicant.md) |
-| [0010](0010-use-a-synthetic-input-example.md) | Use a synthetic applicant as the MLflow input example | accepted |
+| [0010](0010-use-a-synthetic-input-example.md) | Use a synthetic applicant as the MLflow input example | superseded by [0022](0022-use-a-synthetic-input-example.md) |
 | [0011](0011-pin-and-sign-the-supply-chain.md) | Pin and sign the supply chain | accepted |
 | [0012](0012-change-main-through-pull-requests.md) | Change main only through squash-merged pull requests | accepted |
 | [0013](0013-use-semver-changelog-and-conventional-commits.md) | Use SemVer, Keep a Changelog and Conventional Commits | accepted |
@@ -25,3 +25,5 @@ A record starts as proposed and becomes accepted when its decision is made. An a
 | [0019](0019-choose-the-candidate-by-cross-validation.md) | Choose the candidate by repeated cross-validation and the one-standard-error rule | accepted |
 | [0020](0020-give-reasons-against-the-average-applicant.md) | Give reasons against the average applicant | accepted |
 | [0021](0021-train-for-equal-opportunity-by-age.md) | Train for equal opportunity by age, and publish the gap that remains | accepted |
+| [0022](0022-use-a-synthetic-input-example.md) | Use a synthetic applicant as the MLflow input example, and only for that | accepted |
+| [0023](0023-leave-access-control-to-a-gateway.md) | Leave authentication and rate limits to a gateway, and say so | accepted |
