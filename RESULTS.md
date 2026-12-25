@@ -92,8 +92,30 @@ shown, but it is not judged and is never the reference; for the second ratio the
 Two judged ratios are below the target of 0.80 and are published as warnings: age under 26 among all applicants (0.750), and
 "female: single" among good applicants (0.794, on 58 people). Without the penalty the second one is 0.856.
 
-The model underestimates the risk of applicants under 26 as a group: 0.342 predicted, 0.432 observed. Without the penalty
-it predicts 0.380.
+## Calibration warnings (`make pipeline`)
+
+The same predictions, tested for a fit between predicted and observed risk. The distance is the observed bad rate minus the
+mean predicted risk `p`, in standard errors `sqrt(p * (1 - p) / n)`. Above 1.96 in either direction it is a warning, which
+never blocks a release ([record 0024](docs/decisions/0024-warn-about-calibration-by-group.md)).
+
+| Group | Size | Predicted risk | Observed | Standard errors apart | Warning |
+|---|---|---|---|---|---|
+| Age 26 and over | 654 | 0.291 | 0.271 | -1.14 | |
+| Age under 26 | 146 | 0.342 | 0.432 | 2.27 | yes |
+| Foreign worker: no | 769 | 0.302 | 0.308 | 0.38 | |
+| Foreign worker: yes | 31 | 0.259 | 0.097 | too small | |
+| Personal status: female: non-single or male: single | 246 | 0.293 | 0.366 | 2.51 | yes |
+| Personal status: female: single | 77 | 0.240 | 0.247 | 0.14 | |
+| Personal status: male: divorced/separated | 42 | 0.323 | 0.405 | too small | |
+| Personal status: male: married/widowed | 435 | 0.313 | 0.262 | -2.28 | yes |
+
+- The risk of applicants under 26 and of the group "female: non-single or male: single" is underestimated, so more of them are
+  approved who then have a bad outcome. Without the penalty the model predicts 0.380 for applicants under 26.
+- The risk of "male: married/widowed" is overestimated, so more of them are sent to review than their outcomes justify.
+
+Each group is tested by itself, so about one well calibrated group in twenty is flagged by chance. The groups also share
+applicants, so the three warnings are not three independent findings. The formula treats applicants as independent and takes
+the predictions as given: this is a screen and no proof.
 
 ## Reasons
 

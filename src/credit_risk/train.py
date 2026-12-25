@@ -23,6 +23,7 @@ from .config import Config, Model, load_config
 from .data import SOURCE_PAGE, fingerprint, load
 from .evaluate import (
     YOUNG,
+    calibration_warnings,
     cost_per_row,
     failed_gates,
     fairness_audit,
@@ -142,6 +143,7 @@ def run(
             X_train, y_train, out_of_fold(fit, X_train[features], y_train, *folds), threshold
         )
         warnings = fairness_warnings(audit, cfg.fairness.target_ratio, penalty is not None)
+        misfits = calibration_warnings(audit)
 
         model = fit(X_train[features], y_train)
         proba = model.predict_proba(X_test[features])[:, 1]
@@ -178,11 +180,13 @@ def run(
         result |= {
             "penalty": penalty,
             "fairness_warnings": warnings,
+            "calibration_warnings": misfits,
             "fairness": json.loads(audit.to_json(orient="records")),
         }
         failures = failed_gates(scores, cfg.gates)
         mlflow.set_tag("gate", "failed" if failures else "passed")
         mlflow.set_tag("fairness_warnings", "; ".join(warnings) or "none")
+        mlflow.set_tag("calibration_warnings", "; ".join(misfits) or "none")
         if failures:
             result["reason"] = "gate failed: " + "; ".join(failures)
         else:
@@ -226,7 +230,7 @@ def main() -> None:
         f"  roc_auc {result['roc_auc']:.3f}  brier_skill {result['brier_skill']:.3f}  "
         f"cost {result['cost']:.3f} (no model: {result['trivial_cost']:.3f})"
     )
-    for warning in result["fairness_warnings"]:
+    for warning in result["fairness_warnings"] + result["calibration_warnings"]:
         print(f"  warning: {warning}")
 
 

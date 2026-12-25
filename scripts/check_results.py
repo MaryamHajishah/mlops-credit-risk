@@ -48,6 +48,7 @@ def expected(choice: dict, runs: list[dict]) -> dict[str, dict[str, list]]:
         },
         "Release": {},
         "Approval and calibration by group": {},
+        "Calibration warnings": {},
     }
     for run in runs:
         penalty = "" if run["penalty"] is None else f", penalty {run['penalty']:g}"
@@ -60,7 +61,11 @@ def expected(choice: dict, runs: list[dict]) -> dict[str, dict[str, list]]:
         for g in run["fairness"]:
             keys = ("n", "approval_rate", "ratio", "n_good", "approval_rate_if_good", "ratio_if_good")
             row = cells(g, *keys, "predicted_risk", "bad_rate")
-            tables["Approval and calibration by group"][GROUPS[g["attribute"]] + g["group"]] = row
+            name = GROUPS[g["attribute"]] + g["group"]
+            tables["Approval and calibration by group"][name] = row
+            flagged = f"{g['attribute']} {g['group']}: observed" in "\n".join(run["calibration_warnings"])
+            row = [*cells(g, "n", "predicted_risk", "bad_rate", "standard_errors"), "yes" if flagged else ""]
+            tables["Calibration warnings"][name] = row
     return tables
 
 

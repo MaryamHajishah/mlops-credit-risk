@@ -17,6 +17,9 @@ from .config import Costs, Gates
 
 YOUNG = 26  # the audit compares applicants under this age with the others
 MIN_GROUP = 50  # a rate over fewer applicants is too uncertain to judge
+CALIBRATION_LIMIT = (
+    1.96  # standard errors between the observed and the predicted risk of a group (record 0024)
+)
 
 
 def cost_per_row(y, proba, threshold: float, costs: Costs) -> np.ndarray:
@@ -102,7 +105,8 @@ def paired_bootstrap(champion_cost, challenger_cost, n: int = 5000, seed: int = 
 
 def fairness_audit(applicants: pd.DataFrame, y, proba, threshold: float) -> pd.DataFrame:
     """Approval rates by protected group, for all applicants and for the good ones, and the mean
-    predicted risk next to the observed bad rate.
+    predicted risk next to the observed bad rate. `standard_errors` is how far the observed rate lies above
+    the predicted risk p, in units of sqrt(p * (1 - p) / n).
 
     `proba` has one value per applicant, or one column per repeat: rates are then averaged over the repeats.
     A ratio is a group's rate divided by the highest rate within its attribute. A group under MIN_GROUP rows
@@ -144,6 +148,8 @@ def fairness_audit(applicants: pd.DataFrame, y, proba, threshold: float) -> pd.D
             judged = table[f"approval_rate{suffix}"].where(~table[f"too_small{suffix}"])
             highest = judged.max()
             table[f"ratio{suffix}"] = judged / highest if highest > 0 else np.nan
+        p = table["predicted_risk"].where(~table["too_small"])
+        table["standard_errors"] = (table["bad_rate"] - p) / np.sqrt(p * (1 - p) / table["n"])
         tables.append(table)
     return pd.concat(tables, ignore_index=True)
 
@@ -166,4 +172,21 @@ def fairness_warnings(audit: pd.DataFrame, target: float, searched: bool) -> lis
                 )
     if warnings and not searched:
         warnings.append("no fairer version of this model was searched")
+    return warnings
+
+
+def calibration_warnings(audit: pd.DataFrame) -> list[str]:
+    """Every judged group whose observed bad rate is far from its mean predicted risk (record 0024).
+
+    A screen, not a proof: each group is tested by itself, so about one well calibrated group in twenty is
+    flagged by chance. The warnings are published and never block a release."""
+    warnings = []
+    for row in audit.to_dict("records"):
+        apart = row["standard_errors"]
+        if abs(apart) > CALIBRATION_LIMIT:  # false for nan, a group that is not judged
+            warnings.append(
+                f"{row['attribute']} {row['group']}: observed bad rate {row['bad_rate']:.3f} is "
+                f"{abs(apart):.2f} standard errors {'above' if apart > 0 else 'below'} "
+                f"the mean predicted risk {row['predicted_risk']:.3f}"
+            )
     return warnings

@@ -31,6 +31,7 @@ GROUP = {
     "ratio_if_good": None,
     "predicted_risk": 0.342,
     "bad_rate": 0.432,
+    "standard_errors": 2.2925,
 }
 RUN = {
     "model": "logistic_regression",
@@ -42,6 +43,7 @@ RUN = {
     "promoted": True,
     "reason": "first to pass",
     "fairness": [GROUP],
+    "calibration_warnings": ["age under 26: observed bad rate 0.432 is 2.29 standard errors above"],
 }
 RESULTS = """# Results
 
@@ -75,6 +77,12 @@ Text, and then the table.
 |---|---|---|---|---|---|---|---|---|
 | Age under 26 | 146 | 0.317 | 0.750 | 49 | 0.428 | too small | 0.342 | 0.432 |
 
+## Calibration warnings (`make pipeline`)
+
+| Group | Size | Predicted | Observed | Standard errors | Warning |
+|---|---|---|---|---|---|
+| Age under 26 | 146 | 0.342 | 0.432 | 2.29 | yes |
+
 ## Next
 """
 
@@ -90,10 +98,16 @@ def test_results_that_match_the_run_pass():
         ("| 0.670 |", "| 0.671 |", "Release: .*'0.671' there"),
         ("| 0.767 |", "|  |", "Penalty choice: .*'' there"),
         ("too small | yes", "0.800 | yes", "Penalty choice: .*'0.800' there"),
-        ("| 146 |", "| 147 |", "group: .*'147' there"),
+        ("| 146 | 0.317", "| 147 | 0.317", "group: .*'147' there"),
+        ("| 2.29 |", "| 2.28 |", "Calibration warnings: .*'2.28' there"),
+        ("| 2.29 | yes |", "| 2.29 | |", "Calibration warnings: .*'yes' here"),
         ("promoted: first", "rejected: first", "Release: .*rejected"),
-        ("| 0.342 | 0.432 |", "| 0.342 |", "7 cells, not 8"),
-        ("| Age under 26 |", "| Age under 25 |", "'Age under 26' is not in RESULTS.md"),
+        ("too small | 0.342 | 0.432 |", "too small | 0.342 |", "7 cells, not 8"),
+        (
+            "| Age under 26 | 146 | 0.317",
+            "| Age under 25 | 146 | 0.317",
+            "'Age under 26' is not in RESULTS.md",
+        ),
     ],
 )
 def test_a_changed_or_missing_number_is_a_problem(old, new, problem):
