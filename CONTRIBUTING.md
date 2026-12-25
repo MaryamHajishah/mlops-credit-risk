@@ -43,7 +43,7 @@ Copy the headings of a recent record in [docs/decisions/](docs/decisions/README.
 A person does this:
 
 1. In a pull request, move the `[Unreleased]` entries in [CHANGELOG.md](CHANGELOG.md) to the new version and date.
-2. In the same pull request, set the version in `pyproject.toml`, the `credit-risk` entry of `uv.lock` and `src/credit_risk/serve.py`. [Record 0013](docs/decisions/0013-use-semver-changelog-and-conventional-commits.md) says which part to raise. A test fails if these files and the changelog disagree.
+2. In the same pull request, set the version in `pyproject.toml`, the `credit-risk` entry of `uv.lock` and `src/credit_risk/serve.py`. [Record 0013](docs/decisions/0013-use-semver-changelog-and-conventional-commits.md) says which part to raise, and [record 0025](docs/decisions/0025-promise-stable-interfaces-from-1-0-0.md) which interfaces change only with a new major version. A test fails if these files and the changelog disagree.
 3. Merge it when the checks pass.
 4. Tag the merge commit `vX.Y.Z`.
 

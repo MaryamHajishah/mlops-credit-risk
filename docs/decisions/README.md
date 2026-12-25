@@ -1,6 +1,6 @@
 # Decision records
 
-A record starts as proposed and becomes accepted when its decision is made. An accepted record is not rewritten: a new record supersedes it, and the old one is marked superseded.
+A record starts as proposed and becomes accepted when its decision is made. An accepted record is not rewritten: a new record supersedes it, and the old one is marked superseded. A dated line at the end can say that a gap it describes was closed later.
 
 | Number | Title | Status |
 |---|---|---|
@@ -28,3 +28,4 @@ A record starts as proposed and becomes accepted when its decision is made. An a
 | [0022](0022-use-a-synthetic-input-example.md) | Use a synthetic applicant as the MLflow input example, and only for that | accepted |
 | [0023](0023-leave-access-control-to-a-gateway.md) | Leave authentication and rate limits to a gateway, and say so | accepted |
 | [0024](0024-warn-about-calibration-by-group.md) | Warn when the predicted risk of a group does not fit the observed risk | accepted |
+| [0025](0025-promise-stable-interfaces-from-1-0-0.md) | Say what version 1.0.0 promises, and what it does not | accepted |
