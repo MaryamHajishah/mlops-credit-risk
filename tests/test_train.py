@@ -7,6 +7,7 @@ from mlflow.tracking import MlflowClient
 from sklearn.pipeline import Pipeline
 
 import credit_risk.select as select
+import credit_risk.train as train
 from conftest import synthetic_frame
 from credit_risk.config import load_config
 from credit_risk.explain import typical_applicant
@@ -82,6 +83,15 @@ def test_baseline_is_blocked_by_the_gates(workspace):
     assert MlflowClient().search_registered_models() == []
     tags = MlflowClient().get_run(result["run_id"]).data.tags
     assert tags["gate"] == "failed"  # rejected runs stay visible in tracking
+
+
+def test_a_saving_without_evidence_on_the_training_rows_is_not_registered(workspace, monkeypatch):
+    """The held-out cost passes its own gate, so only the new one can refuse the model."""
+    luck = {"saving": 0.01, "low": -0.1, "high": 0.1, "confidence": 0.6}
+    monkeypatch.setattr(train, "saving_over_no_model", lambda *_: luck)
+    result = run(workspace)
+    assert result["cost"] < result["trivial_cost"] and not result["registered"]
+    assert result["reason"].startswith("gate failed: confidence 0.60") and ";" not in result["reason"]
 
 
 def test_an_approval_gap_is_a_warning_and_never_blocks(workspace):

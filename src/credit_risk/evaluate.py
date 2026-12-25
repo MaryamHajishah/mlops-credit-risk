@@ -41,6 +41,13 @@ def trivial_cost(y, costs: Costs) -> float:
     return min(bad_rate * costs.false_approve, (1 - bad_rate) * costs.false_review)
 
 
+def saving_over_no_model(y, model_cost, costs: Costs) -> dict[str, float]:
+    """What the model saves per applicant against the better policy that needs no model, with its bootstrap
+    interval and confidence. That policy is chosen once, on these rows, and not again in each resample."""
+    nobody, everybody = (cost_per_row(y, np.zeros(len(y)), t, costs) for t in (np.inf, 0.0))
+    return paired_bootstrap(min(nobody, everybody, key=np.mean), model_cost)
+
+
 def metrics(y, proba, threshold: float, costs: Costs) -> dict[str, float]:
     y, proba = np.asarray(y), np.asarray(proba)
     review = proba >= threshold
@@ -75,6 +82,8 @@ def out_of_fold(
 
 
 def failed_gates(m: dict[str, float], gates: Gates) -> list[str]:
+    """`m` has the metrics of the held-out rows, and `saving_confidence` from the training rows: the
+    confidence that out-of-fold decisions cost less than the better no-model policy (record 0028)."""
     failures = []
     if m["roc_auc"] < gates.min_roc_auc:
         failures.append(f"roc_auc {m['roc_auc']:.3f} is below {gates.min_roc_auc}")
@@ -82,6 +91,11 @@ def failed_gates(m: dict[str, float], gates: Gates) -> list[str]:
         failures.append(f"brier_skill {m['brier_skill']:.3f} is below {gates.min_brier_skill}")
     if m["cost"] >= m["trivial_cost"]:
         failures.append(f"cost {m['cost']:.3f} does not beat the no-model policy {m['trivial_cost']:.3f}")
+    if m["saving_confidence"] < gates.min_saving_confidence:
+        failures.append(
+            f"confidence {m['saving_confidence']:.2f} of saving over the no-model policy "
+            f"on the training rows is below {gates.min_saving_confidence:.2f}"
+        )
     return failures
 
 

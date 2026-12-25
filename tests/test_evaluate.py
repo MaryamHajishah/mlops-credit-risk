@@ -12,13 +12,14 @@ from credit_risk.evaluate import (
     fairness_warnings,
     metrics,
     paired_bootstrap,
+    saving_over_no_model,
     trivial_cost,
 )
 from credit_risk.schema import CATEGORICAL
 
 COSTS = Costs(false_approve=5, false_review=1)
 GATES = Gates(min_roc_auc=0.70, min_brier_skill=0.10)
-GOOD = {"roc_auc": 0.8, "brier_skill": 0.25, "cost": 0.5, "trivial_cost": 0.7}
+GOOD = {"roc_auc": 0.8, "brier_skill": 0.25, "cost": 0.5, "trivial_cost": 0.7, "saving_confidence": 0.95}
 
 
 def test_threshold_comes_from_the_costs():
@@ -59,6 +60,41 @@ def test_gates():
     assert "roc_auc" in failed_gates(GOOD | {"roc_auc": 0.69}, GATES)[0]
     assert "brier_skill" in failed_gates(GOOD | {"brier_skill": 0.05}, GATES)[0]
     assert "no-model" in failed_gates(GOOD | {"cost": 0.7}, GATES)[0]
+
+
+def made_up_saving(caught: int) -> tuple[float, float]:
+    """(saving, confidence) of a made-up model on 200 applicants, 60 of them bad. It reviews the first
+    `caught` of the bad ones and 35 good ones, and approves the others."""
+    y = np.repeat([1, 0], [60, 140])
+    review = np.r_[np.arange(60) < caught, np.arange(140) < 35]
+    found = saving_over_no_model(y, cost_per_row(y, review.astype(float), 0.5, COSTS), COSTS)
+    return found["saving"], found["confidence"]
+
+
+def test_a_clear_saving_over_no_model_passes():
+    saving, confidence = made_up_saving(caught=58)  # costs 0.225, and reviewing everyone 0.70
+    assert saving == pytest.approx(0.475) and confidence > 0.99
+    assert failed_gates(GOOD | {"saving_confidence": confidence}, GATES) == []
+
+
+def test_a_model_that_costs_more_than_no_model_fails():
+    saving, confidence = made_up_saving(caught=30)  # costs 0.925
+    assert saving == pytest.approx(-0.225) and confidence < 0.10
+    (failure,) = failed_gates(GOOD | {"saving_confidence": confidence}, GATES)
+    assert "saving over the no-model policy on the training rows" in failure
+
+
+def test_a_model_that_is_only_luckily_cheaper_fails():
+    saving, confidence = made_up_saving(caught=40)  # costs 0.675: lower, but that proves little
+    assert saving == pytest.approx(0.025) and 0.5 < confidence < 0.9
+    (failure,) = failed_gates(GOOD | {"cost": 0.675, "saving_confidence": confidence}, GATES)
+    assert f"confidence {confidence:.2f}" in failure and "below 0.90" in failure
+
+
+def test_reviewing_everyone_saves_nothing():
+    y = np.repeat([1, 0], [60, 140])
+    found = saving_over_no_model(y, cost_per_row(y, np.ones(200), 0.5, COSTS), COSTS)
+    assert found["saving"] == 0 and found["confidence"] == 0
 
 
 def test_bootstrap_confidence():

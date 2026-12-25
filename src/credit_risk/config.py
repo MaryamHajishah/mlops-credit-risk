@@ -90,6 +90,7 @@ class Costs(_Strict):
 class Gates(_Strict):
     min_roc_auc: float = Field(ge=0, le=1)
     min_brier_skill: float = Field(le=1)
+    min_saving_confidence: float = Field(0.90, ge=0.5, lt=1)  # a new key, so an older file still works
 
 
 class Fairness(_Strict):
