@@ -18,6 +18,7 @@ from credit_risk.release import write_manifest
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import deploy  # noqa: E402
+import planted_faults  # noqa: E402
 import smoke  # noqa: E402
 import traffic  # noqa: E402
 
@@ -127,6 +128,10 @@ def test_the_demo_runs_alone_and_touches_nothing_outside(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["dist", "params.yaml"]
     manifest = json.loads((tmp_path / "dist" / "demo" / "manifest.json").read_text())
     assert manifest["outcome"] == "refused" and "does not beat champion v1" in manifest["reason"]
+    better = json.loads((tmp_path / "dist" / "demo" / "better" / "manifest.json").read_text())
+    assert "challenger: ACCEPTED" in done.stdout and done.stdout.count("live decisions match") == 2
+    assert better["outcome"] == "promoted" and better["winner"]["version"] == "3"
+    assert better["incumbent"]["run_id"] == manifest["winner"]["run_id"]
 
 
 def story() -> dict:
@@ -161,6 +166,17 @@ def test_the_demo_sees_a_disagreement(change, problem):
     assert demo.disagreements(**story()) == []
     (found,) = demo.disagreements(**story() | change)
     assert problem in found
+
+
+def test_the_demo_needs_the_better_model_to_be_accepted():
+    """A check that refuses every model passes the first comparison of the demo, and must fail the second."""
+    second = {"run_id": RUN, "promoted": True, "reason": "", "cost": 0.1}
+    right = story() | {"first": {"run_id": "b", "cost": 0.5}, "second": second, "accepted": True}
+    right["manifest"] = right["manifest"] | {"outcome": "promoted"}
+    assert demo.disagreements(**right) == []
+    (found,) = demo.disagreements(**right | {"second": second | {"promoted": False, "reason": "no"}})
+    assert found == "the better model was not accepted: no"
+    assert "names run b" in " ".join(demo.disagreements(**right | {"ready": {"model_run_id": "b"}}))
 
 
 # docker, kind and kubectl in one small stand-in. The "cluster" is a file with the image of the template.
@@ -255,3 +271,27 @@ def test_the_template_names_no_image_that_exists():
     (pod,) = (d["spec"]["template"]["spec"] for d in documents if d["kind"] == "Deployment")
     assert [c["image"] for c in pod["containers"]] == [deploy.PLACEHOLDER]
     assert "image: credit-risk-api:1" in deploy.manifest("credit-risk-api:1")
+
+
+@pytest.mark.parametrize("fault", planted_faults.FAULTS, ids=lambda fault: fault.name)
+def test_every_planted_fault_still_fits_the_code(fault):
+    """Code that moved would leave the fault out, and then nothing would be tested."""
+    text = (ROOT / fault.file).read_text()
+    assert text.count(fault.old) == 1
+    compile(text.replace(fault.old, fault.new), fault.file, "exec")
+    for test in fault.tests:
+        path, name = test.split("::")
+        assert f"def {name}(" in (ROOT / path).read_text()
+
+
+def test_a_fault_that_no_test_sees_is_a_failure(monkeypatch, capsys):
+    same = planted_faults.FAULTS[0]
+    results = {None: (0, "1 passed"), same: (0, "1 passed")}
+    monkeypatch.setattr(planted_faults, "outcome", lambda fault: results[fault])
+    assert planted_faults.main([same]) == 1 and "NOT CAUGHT" in capsys.readouterr().out
+    results[same] = (2, "error while collecting")  # a test that could not start has seen nothing
+    assert planted_faults.main([same]) == 1 and "NOT CAUGHT" in capsys.readouterr().out
+    results[same] = (1, "1 failed")
+    assert planted_faults.main([same]) == 0 and "1 of 1 planted faults" in capsys.readouterr().out
+    results[None] = (1, "1 failed")  # the tests fail without any fault, so they say nothing about one
+    assert planted_faults.main([same]) == 1
