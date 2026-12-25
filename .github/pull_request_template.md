@@ -13,4 +13,4 @@
 - [ ] Every behaviour change has a new or updated test.
 - [ ] README, model card and results are updated where behaviour or numbers changed.
 - [ ] Every new decision has a record, and every notable change a changelog entry.
-- [ ] No secrets, personal data or AI attribution.
+- [ ] No secrets or personal data.
