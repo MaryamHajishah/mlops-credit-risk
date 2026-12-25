@@ -137,6 +137,13 @@ def test_an_endless_body_is_not_read_to_the_end(api):
     assert answers[0]["status"] == 413 and len(sent) == 17
 
 
+def test_the_start_page_leads_to_the_description_of_the_api(api):
+    answer = api.get("/", follow_redirects=False)
+    assert answer.status_code == 307 and answer.headers["location"] == "/docs"
+    assert "swagger" in api.get("/").text.lower()
+    assert "/" not in api.get("/openapi.json").json()["paths"]
+
+
 def test_without_a_model_the_process_is_alive_but_not_ready(api):
     assert api.get("/health").status_code == 200
     assert api.get("/ready").status_code == 503

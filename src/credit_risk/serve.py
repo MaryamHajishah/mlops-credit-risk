@@ -18,7 +18,7 @@ from typing import Any, Literal
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from mlflow.models import Model
 from mlflow.tracking import MlflowClient
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
@@ -257,6 +257,12 @@ def get_model() -> LoadedModel:
     except Exception as exc:
         log.exception("model not available")
         raise HTTPException(503, "model not available") from exc
+
+
+@app.get("/", include_in_schema=False)
+async def start():
+    """A person who opens the printed address gets the description of the API and not a 404."""
+    return RedirectResponse("/docs")
 
 
 @app.get("/health")
