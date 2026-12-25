@@ -86,6 +86,31 @@ def test_a_threshold_has_its_own_label(threshold, label):
     assert audit.cutoff(threshold) == label
 
 
+def test_the_outer_folds_judge_rows_that_the_selection_never_saw(workspace, edit, small, monkeypatch):
+    edit("selection.candidates", ["logistic_regression"])
+    edit("selection.folds", 2)
+    monkeypatch.setattr(audit, "OUTER", (1,))
+    choose, score, chosen_on, judged = audit.select, audit.positive_scores, [], []
+
+    def spy_select(cfg, X, y):
+        chosen_on.append(set(X.index))
+        return choose(cfg, X, y)
+
+    def spy_score(model, X):
+        judged.append(set(X.index))
+        return score(model, X)
+
+    monkeypatch.setattr(audit, "select", spy_select)
+    monkeypatch.setattr(audit, "positive_scores", spy_score)
+    cfg = load_config(workspace)
+    (X, _, y, _), *_ = audit.load_split(cfg)
+    figures, choices = audit.nested(cfg, X, y)
+    assert len(chosen_on) == len(judged) == 5 == choices.iloc[:, 0].sum()
+    assert not any(seen & rest for seen, rest in zip(chosen_on, judged, strict=True))
+    assert set.union(*judged) == set(X.index)
+    assert figures["best policy without a model"] == "0.700"
+
+
 Y = np.repeat([1, 0], [30, 70])
 # 5 of 30 bad applicants and 40 of 70 good ones are approved
 APPROVED = np.r_[np.arange(30) < 5, np.arange(70) < 40].astype(float)
