@@ -7,9 +7,11 @@ on:
 permissions:
   contents: read
 
+# A newer push cancels the run of a pull request. A run on main always finishes: cancelled between the push of
+# the image and its signature, it would leave a published image without one.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   MLFLOW_TRACKING_URI: sqlite:///mlflow.db
@@ -42,8 +44,10 @@ jobs:
         with: {persist-credentials: false}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --locked --all-extras
-      - name: Train three candidates on the real dataset, promote one, export it and score its example
+      - name: Choose a model on the real dataset, train and release it, export it and score its example
         run: make data pipeline export
+      - name: Fail if RESULTS.md does not show the numbers of this run
+        run: python3 scripts/check_results.py
       - name: Report
         run: |
           uv run python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
@@ -117,13 +121,17 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+          version: v0.70.0 # of Trivy itself, for this step and the next one
+          # The exceptions that SECURITY.md allows. The action stops on a file that does not exist, so the
+          # name is only passed when it does.
+          trivyignores: ${{ hashFiles('.trivyignore.yaml') != '' && '.trivyignore.yaml' || '' }}
       - name: List every package in the image (SBOM, CycloneDX)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}
           format: cyclonedx
           output: sbom.cdx.json
-          skip-setup-trivy: true # installed by the step above
+          skip-setup-trivy: true # uses the version installed by the step above
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: sbom, path: sbom.cdx.json, if-no-files-found: error}
       - name: Run the image and check it from outside
@@ -131,8 +139,21 @@ jobs:
       - name: Deploy to a Kubernetes cluster (kind) and check it from outside
         run: |
           make kind
-          kubectl --context kind-credit-risk port-forward service/credit-risk 8002:80 &
+          kubectl --context kind-credit-risk --namespace credit-risk port-forward service/credit-risk 8002:80 &
           python3 scripts/smoke.py http://127.0.0.1:8002
+      - name: Check that the namespace refuses a privileged pod and that the API has no cluster token
+        run: |
+          k="kubectl --context kind-credit-risk --namespace credit-risk"
+          if answer=$($k run privileged --image="$IMAGE" --privileged --dry-run=server 2>&1); then
+            echo "::error::the namespace accepted a privileged pod: $answer"
+            exit 1
+          fi
+          echo "$answer"
+          # Refused for this reason, and not because of a typing error or a missing cluster.
+          grep -qF 'violates PodSecurity "restricted:v1.37"' <<< "$answer"
+          grep -qF 'must not set securityContext.privileged=true' <<< "$answer"
+          $k exec deployment/credit-risk -- python -c \
+            "import os; assert not os.path.exists('/var/run/secrets/kubernetes.io'); print('no cluster token')"
 
       # Only the image that passed every check above is published, and it is not rebuilt.
       - name: Publish
