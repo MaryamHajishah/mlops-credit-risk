@@ -21,6 +21,7 @@ CI now compares a new model with the one that is really released, and the docume
 
 ### Changed
 
+- The tag `latest` moves to a new image only after both of its signatures exist, and never back to an older commit.
 - README, model card and results say that a review of a bad applicant is counted as free, and that at 5% bad loans the released threshold would be worse than approving everyone.
 - The ratio of 0.807 by age is shown with its interval of 0.61 to 1.01. The documents no longer say that the target of 0.80 is reached.
 - The released model of 1.0.0 was published without a comparison with the one before it. The results and the model card now say so.

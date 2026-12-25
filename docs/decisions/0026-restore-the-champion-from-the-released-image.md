@@ -44,7 +44,9 @@ Why the other options were refused:
 * Good, because the version of the served model changes when the model changes, and only then.
 * Good, because the job stays read-only: it reads a public image and its attestations.
 * Bad, because CI now needs the registry and the attestation service of GitHub. If one of them is down, no pull request passes.
-* Bad, because `latest` is pushed a moment before it is signed. A run that starts in between stops, and has to be started again. If the signing itself fails, every run stops until the failed job on `main` is run again.
+* Good, because the tag `latest` moves only after both signatures exist. A run that starts in the meantime, or after a failed signing, finds the image that was released before.
+* Bad, because if signing fails, the new image has no `latest` tag until the failed job is run again.
+* Neutral, because a run on `main` moves `latest` only while its commit is the newest one there. So an old run that is started again cannot move the tag back. If a newer commit is there, that commit's own run moves the tag.
 * Bad, because a copy of this repository has no image of its own, so its CI stops until it has one.
 * Bad, because the first pull request after a promotion has to update the outcome in RESULTS.md: it is then compared with the new model.
 * Bad, because a champion saved with scikit-learn 1.7 is loaded again after an upgrade of scikit-learn. [Record 0016](0016-move-to-a-newer-scikit-learn.md) has to settle that.

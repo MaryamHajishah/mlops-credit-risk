@@ -47,7 +47,7 @@ A person does this:
 3. Merge it when the checks pass.
 4. Tag the merge commit `vX.Y.Z`.
 
-CI compares each model with the one in the published image ([record 0026](docs/decisions/0026-restore-the-champion-from-the-released-image.md)). After a merge that promotes a new model, the next pull request is compared with that one, so it has to update the outcome in the release table of [RESULTS.md](RESULTS.md). If the `image` job on `main` fails after its step "Publish", run the failed job again: every other run stops until the image is signed.
+CI compares each model with the one in the published image ([record 0026](docs/decisions/0026-restore-the-champion-from-the-released-image.md)). After a merge that promotes a new model, the next pull request is compared with that one, so it has to update the outcome in the release table of [RESULTS.md](RESULTS.md). If signing fails in the `image` job on `main`, the new image has no `latest` tag until the failed job is run again. Until then, `latest` is the image released before.
 
 ## Definition of Done
 

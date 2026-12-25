@@ -188,10 +188,8 @@ jobs:
         run: |
           name="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          for tag in "$GITHUB_SHA" latest; do
-            docker tag "$IMAGE" "$name:$tag"
-            docker push "$name:$tag"
-          done
+          docker tag "$IMAGE" "$name:$GITHUB_SHA"
+          docker push "$name:$GITHUB_SHA"
           pushed=$(docker inspect --format '{{index .RepoDigests 0}}' "$name:$GITHUB_SHA")
           digest=${pushed#*@}
           # The registry can answer 404 for a digest it has just received, and the signing steps need it.
@@ -224,3 +222,31 @@ jobs:
           sbom-path: sbom.cdx.json
           push-to-registry: true
           create-storage-record: false
+      # Last, so "latest" is always a signed image: the next run takes the champion from it (record 0026).
+      # Runs on main wait for each other, but an old one can be started again. It must not move the tag back.
+      - name: Move the tag latest to the signed image
+        if: steps.publish.outcome == 'success'
+        env:
+          NAME: ${{ steps.publish.outputs.name }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          head=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main)
+          if [ "${head%%[[:space:]]*}" != "$GITHUB_SHA" ]; then
+            echo "latest is not moved: main has a newer commit, ${head%%[[:space:]]*}, whose own run moves it"
+            exit 0
+          fi
+          docker tag "$IMAGE" "$NAME:latest"
+          docker push "$NAME:latest"
+          # As above, the registry can need a moment before it returns what it has just received.
+          for try in {1..12}; do
+            manifest=$(docker buildx imagetools inspect "$NAME:latest" --format '{{json .Manifest}}') || manifest='{}'
+            latest=$(jq -r .digest <<< "$manifest")
+            if [ "$latest" = "$DIGEST" ]; then
+              echo "latest is the signed image $DIGEST"
+              exit 0
+            fi
+            echo "try $try of 12: latest is $latest, not $DIGEST"
+            sleep 5
+          done
+          echo "::error::latest is $latest, but the signed image is $DIGEST"
+          exit 1
