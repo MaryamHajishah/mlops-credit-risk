@@ -67,7 +67,7 @@ The share is not the probability that the saving is real. The training rows also
 
 ## The whole selection in outer folds (`make audit`)
 
-The figures above come from the folds that made the choice. Here the whole selection is made again inside each of 5 outer training parts, for 3 seeds, and judged on training rows that it never saw. It takes about five minutes: `uv run python -m credit_risk.audit --nested`.
+The figures above come from the folds that made the choice. Here the whole selection is made again inside each of 5 outer training parts, for 3 seeds, and judged on training rows that it never saw. It takes about five minutes: `MLFLOW_TRACKING_URI=sqlite:///mlflow.db uv run python -m credit_risk.audit --nested`.
 
 | Cost on unseen rows | Best policy without a model | Saving, with a 95% interval | Resamples with a saving |
 |---|---|---|---|

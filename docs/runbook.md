@@ -14,10 +14,10 @@ python3 scripts/check_results.py --summary
 To release a model that you trained yourself, say so:
 
 ```bash
-uv run python -m credit_risk.train --model gradient_boosting --promote
+MLFLOW_TRACKING_URI=sqlite:///mlflow.db uv run python -m credit_risk.train --model gradient_boosting --promote
 ```
 
-It has to pass the same checks and beat the champion. The search for a fairer version is skipped, and the output says so. Without `--promote` it is an experiment, in MLflow only.
+It has to pass the same checks and beat the champion. The search for a fairer version is skipped. Without `--promote` it is an experiment, in MLflow only.
 
 ## Roll back
 
