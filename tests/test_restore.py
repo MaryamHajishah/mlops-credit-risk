@@ -14,13 +14,13 @@ from mlflow.tracking import MlflowClient
 from skops.io.exceptions import UntrustedTypesFoundException
 
 from conftest import ROOT
+from conftest import release as run
 from credit_risk.config import load_config
 from credit_risk.export import export
-from credit_risk.registry import champion_version
+from credit_risk.registry import champion_version, model_run_id
 from credit_risk.restore import main, restore
 from credit_risk.schema import PROTECTED
 from credit_risk.serve import ModelStore
-from credit_risk.train import run
 from test_registry import planted_champion  # noqa: F401, a fixture
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -184,10 +184,14 @@ def test_a_champion_with_a_type_outside_the_list_stops_the_run(
     workspace,
     tmp_path,
     empty,
-    monkeypatch,
 ):
-    monkeypatch.setattr("credit_risk.export.check_example", lambda _: None)
-    export(dst=tmp_path / "released")
+    with pytest.raises(UntrustedTypesFoundException, match="Planted"):
+        export(dst=tmp_path / "released")  # it is refused here already, so the folder is made by hand
+    (tmp_path / "released").mkdir()
+    uri = f"models:/{NAME}/{planted_champion}"
+    mlflow.artifacts.download_artifacts(artifact_uri=uri, dst_path=str(tmp_path / "released"))
+    names = {"name": NAME, "version": "3", "run_id": model_run_id(uri)}
+    (tmp_path / "released" / "release.json").write_text(json.dumps(names))
     empty_registry(tmp_path, empty)
     with pytest.raises(UntrustedTypesFoundException, match="Planted"):
         restore(tmp_path / "released", promotion(workspace))

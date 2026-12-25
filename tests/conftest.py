@@ -1,31 +1,18 @@
 from pathlib import Path
 
 import mlflow
-import numpy as np
-import pandas as pd
 import pytest
 import yaml
 
-from credit_risk.schema import CATEGORICAL, COLUMNS, NUMERIC, TARGET
+from credit_risk import train
+from credit_risk.demo import synthetic_frame
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def synthetic_frame(n: int = 600, seed: int = 1) -> pd.DataFrame:
-    """Valid rows under the real contract, with a learnable signal. No network, no real data.
-
-    Long loans and an overdrawn account make `bad` likely, so a correct model must give the risky
-    applicant a higher probability than the safe one.
-    """
-    rng = np.random.default_rng(seed)
-    df = pd.DataFrame({c: rng.choice(levels, n) for c, levels in CATEGORICAL.items()})
-    df["duration"] = rng.integers(4, 72, n)
-    df["amount"] = rng.integers(250, 18000, n)
-    df["age"] = rng.integers(19, 75, n)
-    risk = 0.06 * df["duration"] + 2.0 * (df["status"] == "< 0 DM") + rng.normal(0, 0.6, n)
-    df[TARGET] = np.where(risk > np.quantile(risk, 0.7), "bad", "good")
-    df[list(NUMERIC)] = df[list(NUMERIC)].astype(float)
-    return df[[*COLUMNS, TARGET]]
+def release(params, model_type=None, selection=None) -> dict:
+    """A run that may register its model and replace the champion. A plain train.run() is an experiment."""
+    return train.run(params, model_type, selection, promote=True)
 
 
 @pytest.fixture
@@ -47,7 +34,9 @@ def workspace(tmp_path, monkeypatch):
     path.write_text(yaml.safe_dump(params))
     uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
     monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+    monkeypatch.delenv("MLFLOW_REGISTRY_URI", raising=False)
     mlflow.set_tracking_uri(uri)
+    mlflow.set_registry_uri(None)  # the same database, whatever an earlier test has set
     monkeypatch.chdir(tmp_path)
     return path
 

@@ -4,9 +4,10 @@ Each answer is replaced, one at a time, by every value of its distribution in th
 the applicant's log-odds of default minus the average of the log-odds with the replaced values, weighted by
 their training shares (record 0020). This works for any model and costs one call to the model per request.
 
-For a model that adds up its answers on the log-odds scale, such as logistic regression, the effect equals the
-SHAP value for independent features: coefficient times distance from the mean. For other models it leaves out
-interactions between answers, and the effects do not have to add up to the score. A reason is not a cause.
+On the log-odds scale, and only for a model that adds up its answers there and with answers taken as
+independent, that average is the coefficient times the distance from the mean, which is also the SHAP value.
+The `effect` in the response is not on that scale. It is a difference in probability, which is not linear, so
+the effects do not add up to the score. They name risk-raising factors in this model. They are not causes.
 
 The EU Consumer Credit Directive (2023/2225, Art. 18(8)) gives an applicant the right to a clear
 explanation when an automated assessment is involved. These reasons are the input for that explanation;
@@ -15,6 +16,8 @@ the reviewer who handles a `review` decision gives the explanation itself.
 
 import numpy as np
 import pandas as pd
+
+from .scores import positive_scores
 
 POINTS = 20  # quantile midpoints that stand for the distribution of a number
 EPSILON = 1e-6  # keeps the log-odds of a probability of 0 or 1 finite
@@ -59,7 +62,7 @@ def log_odds_effects(
         variants[c] = np.full(ends[-1], applicant[c].iloc[0], dtype=float if number else object)
     for c, start, end in zip(answers, ends, ends[1:], strict=False):
         variants[c][start:end] = distributions[c]["values"]
-    log_odds = _log_odds(pipeline.predict_proba(pd.DataFrame(variants))[:, 1])
+    log_odds = _log_odds(positive_scores(pipeline, pd.DataFrame(variants)))
     return float(log_odds[0]), {
         c: float(log_odds[0] - np.average(log_odds[start:end], weights=distributions[c]["weights"]))
         for c, start, end in zip(answers, ends, ends[1:], strict=False)

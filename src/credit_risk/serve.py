@@ -2,7 +2,6 @@
 
 import json
 import logging
-import math
 import os
 import re
 import threading
@@ -10,31 +9,31 @@ import time
 import uuid
 from collections import deque
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
-from mlflow.models import Model
 from mlflow.tracking import MlflowClient
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from .explain import reasons
-from .monitor import MIN_ROWS, column_psi
-from .registry import LEGACY_THRESHOLD, load_pipeline, model_metadata, model_run_id
-from .schema import CATEGORICAL, FEATURES, NUMERIC
+from .monitor import MIN_ROWS, WINDOW, column_psi
+from .registry import StoredModel as LoadedModel
+from .registry import champion_uri, open_model
+from .schema import CATEGORICAL, FEATURES, NUMERIC, WHOLE
+from .scores import InvalidScore
 
 log = logging.getLogger("credit_risk.serve")
 
-MODEL_URI = os.getenv("MODEL_URI", "models:/credit-risk-sgc@champion")
+MODEL_URI = os.getenv("MODEL_URI")  # without it, the champion that params.yaml names
 REFRESH_SECONDS = float(os.getenv("MODEL_REFRESH_SECONDS", "60"))
 PREDICTION_LOG = os.getenv("PREDICTION_LOG")
-WINDOW = 1000  # latest scores used for the live drift gauge
 MAX_BODY = 16 * 1024  # bytes. A full request has about 700
 
 PREDICTIONS = Counter("credit_risk_predictions_total", "Predictions served", ["decision", "model_version"])
@@ -46,117 +45,62 @@ SCORE_PSI = Gauge("credit_risk_score_psi", f"PSI of the last {WINDOW} scores aga
 MODEL_INFO = Gauge("credit_risk_model_info", "1 for the model version being served", ["model_version"])
 REFRESH_ERRORS = Counter("credit_risk_model_refresh_errors_total", "Failed checks for a new champion")
 LOG_ERRORS = Counter("credit_risk_prediction_log_errors_total", "Predictions that could not be logged")
-INVALID_SCORES = Counter("credit_risk_invalid_scores_total", "Requests without a decision: score not finite")
+INVALID_SCORES = Counter("credit_risk_invalid_scores_total", "Requests without a decision: no usable score")
 SCORE_PSI.set(float("nan"))  # unknown until there are enough scores
 
 recent_scores: deque[float] = deque(maxlen=WINDOW)
 _record_lock = threading.Lock()
 
 
-def _number(bounds: tuple[float, float]) -> tuple:
-    return (float, Field(ge=bounds[0], le=bounds[1], allow_inf_nan=False))
+def _number(column: str) -> tuple:
+    """strict: true, "12" and null are not measurements, and Python would read true as 1."""
+    low, high = NUMERIC[column]
+    whole = {"multiple_of": 1} if column in WHOLE else {}
+    return (float, Field(strict=True, ge=low, le=high, allow_inf_nan=False, **whole))
 
 
-# A made-up applicant, not a row from the data.
-EXAMPLE = {
-    "duration": 12,
-    "amount": 1500,
-    "status": "< 0 DM",
-    "credit_history": "all credits at this bank paid back duly",
-    "purpose": "furniture/equipment",
-    "savings": "100 <= x < 500 DM",
-    "employment_duration": ">= 7 yrs",
-    "installment_rate": "25 <= x < 35",
-    "other_debtors": "none",
-    "present_residence": ">= 7 yrs",
-    "property": "car or other",
-    "other_installment_plans": "none",
-    "housing": "rent",
-    "number_credits": "2-3",
-    "job": "skilled employee/official",
-    "people_liable": "0 to 2",
-    "telephone": "yes (under customer name)",
-}
+# A made-up applicant, not a row from the data. The README and scripts/smoke.py send the same file.
+EXAMPLE = json.loads(Path(__file__).with_name("example.json").read_text())
 
 # Built from the data contract. extra="forbid" also refuses the protected attributes.
 Applicant = create_model(
     "Applicant",
     __config__=ConfigDict(extra="forbid", json_schema_extra={"examples": [EXAMPLE]}),
-    **{c: _number(NUMERIC[c]) for c in NUMERIC if c in FEATURES},
+    **{c: _number(c) for c in NUMERIC if c in FEATURES},
     **{c: (Literal[tuple(CATEGORICAL[c])], ...) for c in CATEGORICAL if c in FEATURES},
 )
 
 
 class Reason(BaseModel):
+    """A risk-raising factor in this model. It is not a cause."""
+
     feature: str
     value: float | str
-    effect: float = Field(description="How much this answer raises the default probability")
+    effect: float = Field(description="How much this answer raises the default probability, alone")
 
 
 class Prediction(BaseModel):
+    """The decision can be repeated from the response: `review` if default_probability >= threshold or if
+    unsupported_answers is not empty, and `approve` otherwise. Neither number is rounded."""
+
     request_id: str
     default_probability: float
     decision: Literal["approve", "review"]
     threshold: float
     model_version: str
+    model_run_id: str | None = Field(description="The training run of the model. A version is not unique")
+    unsupported_answers: list[str] = Field(
+        description="Valid answers that the model never saw in training. One is enough for `review`"
+    )
     reasons: list[Reason] = Field(
         description="Up to 3 answers that raise the risk most above that of the average applicant"
     )
 
 
-@dataclass(frozen=True)
-class LoadedModel:
-    version: str
-    run_id: str | None
-    pipeline: Any
-    threshold: float
-    features: list[str]
-    reference: dict
-    distributions: dict  # empty for models trained before they were stored: such a model gives no reasons
-
-
-class InvalidScore(ValueError):
-    """The model gave nan or an infinite number instead of a probability."""
-
-
-def score(model: LoadedModel, answers: dict) -> tuple[pd.DataFrame, float]:
-    """The model's inputs and the default probability. Every comparison with nan is false, so without this
-    check a nan would be below the threshold and become an approval."""
-    frame = pd.DataFrame([answers])[model.features]
-    probability = float(model.pipeline.predict_proba(frame)[0, 1])
-    if not math.isfinite(probability):
-        raise InvalidScore(f"model v{model.version} gave a score that is not a finite number")
-    return frame, probability
-
-
-def flavor(uri: str) -> dict:
-    return Model.load(uri).flavors.get("sklearn", {})
-
-
-def load_model(uri: str, version: str) -> LoadedModel:
-    meta = model_metadata(uri)
-    features = meta.get("features")
-    if not features or not set(features) <= set(FEATURES):
-        raise ValueError(f"model v{version} needs inputs this API does not collect")
-    if flavor(uri).get("serialization_format") != "skops":
-        raise ValueError(f"model v{version} is a pickle, which can run code when it is loaded")
-    model = LoadedModel(
-        version=version,
-        run_id=model_run_id(uri),
-        pipeline=load_pipeline(uri),
-        threshold=meta.get("threshold", LEGACY_THRESHOLD),
-        features=features,
-        reference=meta.get("reference", {}),
-        distributions=meta.get("distributions", {}),
-    )
-    score(model, Applicant(**EXAMPLE).model_dump())  # a model that fails here is never taken into service
-    return model
-
-
 class ModelStore:
     """Holds the served model and swaps it when the champion alias moves."""
 
-    def __init__(self, uri: str, refresh_seconds: float):
+    def __init__(self, uri: str | None, refresh_seconds: float):
         self.uri, self.refresh_seconds = uri, refresh_seconds
         self._model: LoadedModel | None = None
         self._next_check = 0.0
@@ -164,18 +108,21 @@ class ModelStore:
 
     def _current(self) -> tuple[str, str]:
         """(version, uri to load) the store should be serving now."""
-        alias = re.fullmatch(r"models:/([^/@]+)@(.+)", self.uri)
+        uri = self.uri or champion_uri()
+        alias = re.fullmatch(r"models:/([^/@]+)@(.+)", uri)
         if alias:
             name = alias[1]
             version = str(MlflowClient().get_model_version_by_alias(name, alias[2]).version)
             return version, f"models:/{name}/{version}"
-        release = Path(self.uri) / "release.json"  # a model baked into the image
-        return (json.loads(release.read_text())["version"] if release.exists() else "local"), self.uri
+        release = Path(uri) / "release.json"  # a model baked into the image
+        return (json.loads(release.read_text())["version"] if release.exists() else "local"), uri
 
     def _refresh(self) -> None:
         version, uri = self._current()
         if self._model is None or version != self._model.version:
-            self._model = load_model(uri, version)
+            model = open_model(uri, version)
+            model.decide(pd.DataFrame([Applicant(**EXAMPLE).model_dump()]))  # raises, and the old model stays
+            self._model = replace(model, loaded_at=datetime.now(UTC).isoformat())
             MODEL_INFO.clear()
             MODEL_INFO.labels(version).set(1)
             recent_scores.clear()  # scores of two models are not one distribution
@@ -198,6 +145,10 @@ class ModelStore:
             finally:
                 self._lock.release()
         return self._model
+
+    def is_current(self, model: LoadedModel) -> bool:
+        """False for a request that started before the model was replaced and ends after it."""
+        return self._model is None or self._model.loaded_at == model.loaded_at
 
 
 store = ModelStore(MODEL_URI, REFRESH_SECONDS)
@@ -274,7 +225,8 @@ async def health():
 @app.get("/ready")
 def ready():
     """Readiness: a model is loaded and can score."""
-    return {"status": "ready", "model_version": get_model().version}
+    model = get_model()
+    return {"status": "ready", "model_version": model.version, "model_run_id": model.run_id}
 
 
 @app.get("/metrics", include_in_schema=False)
@@ -284,37 +236,41 @@ def prometheus():
 
 @app.post("/predict")
 def predict(applicant: Applicant) -> Prediction:
-    model = get_model()
+    model, answers = get_model(), applicant.model_dump()
     try:
         with LATENCY.time():
-            frame, probability = score(model, applicant.model_dump())
+            frame = pd.DataFrame([answers])[model.features]
+            (decided,) = model.decide(frame).itertuples()
             why = reasons(model.pipeline, frame, model.distributions) if model.distributions else []
     except InvalidScore as exc:
         INVALID_SCORES.inc()
-        log.error("%s, so there is no decision", exc)
+        log.error("model v%s: %s, so there is no decision", model.version, exc)
         raise HTTPException(500, "no valid score, so no decision") from exc
     prediction = Prediction(
         request_id=str(uuid.uuid4()),
-        default_probability=round(probability, 4),
-        decision="review" if probability >= model.threshold else "approve",
-        threshold=round(model.threshold, 4),
+        default_probability=float(decided.score),
+        decision="review" if decided.review else "approve",
+        threshold=model.threshold,
         model_version=model.version,
+        model_run_id=model.run_id,
+        unsupported_answers=decided.unsupported,
         reasons=why,
     )
-    record(prediction, applicant.model_dump(), probability, model)
+    record(prediction, answers, model)
     return prediction
 
 
-def record(prediction: Prediction, features: dict, probability: float, model: LoadedModel) -> None:
+def record(prediction: Prediction, features: dict, model: LoadedModel) -> None:
     """Metrics for Prometheus, and one JSON line per prediction for the drift report."""
     PREDICTIONS.labels(prediction.decision, prediction.model_version).inc()
-    SCORES.observe(probability)
+    SCORES.observe(prediction.default_probability)
     with _record_lock:  # requests run in threads
-        recent_scores.append(probability)
+        if store.is_current(model):  # a late request of the replaced model has another distribution
+            recent_scores.append(prediction.default_probability)
         window = list(recent_scores)
         if PREDICTION_LOG:
             line = {"time": datetime.now(UTC).isoformat(), **prediction.model_dump()}
-            line |= {"model_run_id": model.run_id, "features": features}
+            line |= {"model_loaded_at": model.loaded_at, "features": features}
             try:
                 # The answers are personal data, so only the owner may read a new log file.
                 with open(PREDICTION_LOG, "a", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:

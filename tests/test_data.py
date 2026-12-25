@@ -147,6 +147,7 @@ def test_valid_frame_passes(frame):
         ("age", 7.0, "age"),
         ("amount", -1.0, "amount"),
         ("duration", None, "duration"),
+        ("duration", 12.5, "duration"),  # a loan runs for whole months
         ("housing", None, "housing"),
         ("purpose", "banana", "purpose"),
         ("class", "unknown", "class"),

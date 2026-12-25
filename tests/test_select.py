@@ -10,8 +10,8 @@ from sklearn.pipeline import Pipeline
 
 import credit_risk.select as select
 from credit_risk.config import load_config
-from credit_risk.evaluate import mean_cost_per_row, out_of_fold
-from credit_risk.select import choose, choose_penalty
+from credit_risk.evaluate import mark_penalty, mean_cost_per_row, out_of_fold
+from credit_risk.select import choose
 from credit_risk.train import fitter, load_split
 from credit_risk.train import run as train
 
@@ -113,11 +113,50 @@ def test_the_chosen_model_is_trained(workspace, tmp_path):
     assert len(runs) == 1 and runs[0].data.metrics["baseline_cost"] == pytest.approx(0.7, abs=0.01)
 
 
-def test_training_takes_the_choice_and_not_the_params_file(workspace, tmp_path):
+def test_training_takes_the_choice_and_not_the_params_file(workspace, tmp_path, edit):
+    edit("selection.candidates", ["baseline"])
+    select.run(workspace, tmp_path / "selection.json")
+    assert load_config(workspace).model.type == "logistic_regression"
+    result = train(workspace, selection=tmp_path / "selection.json")
+    assert result["model"] == "baseline" and result["outcome"] == "gate failed"
+
+
+def test_a_chosen_boosting_goes_through_the_whole_release(workspace, tmp_path, edit):
+    """It has no penalty search. That is right for this type, and a missing one is an error for the other."""
+    edit("selection.candidates", ["gradient_boosting"])
+    path = tmp_path / "selection.json"
+    assert select.run(workspace, path)["penalties"] == []
+    result = train(workspace, selection=path)
+    assert result["model"] == "gradient_boosting" and result["promoted"] and result["penalty"] is None
+
+
+def every(key: str, change: dict):
+    """The choice with `change` made to every row of one of its tables."""
+    return lambda choice: choice | {key: [row | change for row in choice[key]]}
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        (lambda c: c | {"penalties": []}, "not each penalty"),
+        (lambda c: c | {"penalties": c["penalties"][:1]}, "not each penalty"),
+        (lambda c: c | {"candidates": c["candidates"][1:]}, "not each candidate"),
+        (lambda c: c | {"chosen": "baseline"}, "names baseline"),
+        (lambda c: c | {"penalty": 99.0}, "names logistic_regression with penalty 99"),
+        (every("candidates", {"chosen": True}), "marks the candidate"),
+        (every("penalties", {"chosen": False}), "marks the penalty"),
+        (every("candidates", {"difference": 1, "standard_error": 0}), "the rule gives"),
+        (lambda c: c | {"penalties": [{"penalty": r["penalty"]} for r in c["penalties"]]}, "without"),
+    ],
+)
+def test_a_choice_that_contradicts_itself_stops_the_training(workspace, tmp_path, edit, change, problem):
+    edit("selection.candidates", ORDER[:2])  # the logistic regression wins, so a penalty is searched
     path = tmp_path / "selection.json"
     choice = select.run(workspace, path)
-    path.write_text(json.dumps(choice | {"chosen": "baseline"}))
-    assert train(workspace, selection=path)["model"] == "baseline"
+    path.write_text(json.dumps(change(choice)))
+    with pytest.raises(ValueError, match=problem):
+        train(workspace, selection=path)
+    assert MlflowClient().search_registered_models() == []
 
 
 def test_training_stops_without_a_valid_choice(workspace, tmp_path, edit):
@@ -155,7 +194,7 @@ def search(*rows) -> pd.DataFrame:
     ],
 )
 def test_the_penalty_is_chosen_by_the_rule(rows, penalty):
-    table = choose_penalty(search(*rows), 0.8)
+    table = mark_penalty(search(*rows), 0.8)
     assert table.loc[table["chosen"], "penalty"].tolist() == [penalty]
 
 

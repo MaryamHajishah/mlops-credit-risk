@@ -8,13 +8,14 @@ from sklearn.pipeline import Pipeline
 
 import credit_risk.select as select
 import credit_risk.train as train
+from conftest import release as run
 from conftest import synthetic_frame
 from credit_risk.config import load_config
 from credit_risk.explain import typical_applicant
 from credit_risk.export import export
 from credit_risk.registry import champion_version, load_pipeline, model_metadata
 from credit_risk.schema import FEATURES, PROTECTED
-from credit_risk.train import load_split, main, run
+from credit_risk.train import load_split, main
 
 NAME = "credit-risk-sgc"
 WEAK = [*PROTECTED, "status"]  # a model without its best feature
@@ -91,15 +92,17 @@ def test_a_saving_without_evidence_on_the_training_rows_is_not_registered(worksp
     monkeypatch.setattr(train, "saving_over_no_model", lambda *_: luck)
     result = run(workspace)
     assert result["cost"] < result["trivial_cost"] and not result["registered"]
-    assert result["reason"].startswith("gate failed: confidence 0.60") and ";" not in result["reason"]
+    assert result["outcome"] == "gate failed" and "only 0.60 of the resamples" in result["reason"]
+    assert ";" not in result["reason"]
 
 
 def test_an_approval_gap_is_a_warning_and_never_blocks(workspace):
     gap_by_age(workspace)
     result = run(workspace)
     assert result["registered"] and result["promoted"]
-    assert "age under 26: approval ratio among applicants" in result["fairness_warnings"][0]
-    assert result["fairness_warnings"][-1] == "no fairer version of this model was searched"
+    warnings = result["development"]["fairness_warnings"]
+    assert "age under 26: approval ratio among applicants" in warnings[0]
+    assert warnings[-1] == "no fairer version of this model was searched"
     tags = MlflowClient().get_run(result["run_id"]).data.tags
     assert "below the target 0.80" in tags["fairness_warnings"] and tags["gate"] == "passed"
 
@@ -111,11 +114,12 @@ def test_a_calibration_warning_never_blocks(workspace, tmp_path, monkeypatch, ca
     frame.loc[young[::2], "class"] = "bad"
     frame.to_csv(workspace.parent / "credit.csv", index=False)
     out = tmp_path / "runs.jsonl"
-    monkeypatch.setattr("sys.argv", ["train", "--params", str(workspace), "--out", str(out)])
+    monkeypatch.setattr("sys.argv", ["train", "--promote", "--params", str(workspace), "--out", str(out)])
     main()
     result = json.loads(out.read_text())
     assert result["registered"] and result["promoted"]
-    (warning,) = (w for w in result["calibration_warnings"] if w.startswith("age under 26: observed"))
+    warnings = result["development"]["calibration_warnings"]
+    (warning,) = (w for w in warnings if w.startswith("age under 26: observed"))
     assert "above the mean predicted risk" in warning and f"warning: {warning}" in capsys.readouterr().out
     tags = MlflowClient().get_run(result["run_id"]).data.tags
     assert warning in tags["calibration_warnings"] and tags["gate"] == "passed"
@@ -127,10 +131,14 @@ def test_age_is_not_an_input_of_a_model_trained_with_the_penalty(workspace, edit
     edit("fairness.penalties", [0, 1])
     path = tmp_path / "selection.json"
     choice = select.run(workspace, path)
-    path.write_text(json.dumps(choice | {"penalty": 1}))  # whatever the rule chose for this data
+    for row in choice["penalties"]:  # figures for which the rule gives 1, whatever it chose for this data
+        row |= {"difference": 0, "standard_error": 0, "ratio_if_good": 0.5 + row["penalty"] / 3}
+        row["chosen"] = row["penalty"] == 1
+    path.write_text(json.dumps(choice | {"penalty": 1}))
     result = run(workspace, selection=path)
     assert result["penalty"] == 1 and result["registered"]
-    assert "no fairer version of this model was searched" not in result["fairness_warnings"]
+    warnings = result["development"]["fairness_warnings"]
+    assert "no fairer version of this model was searched" not in warnings
     uri = f"models:/{NAME}@champion"
     model, inputs = load_pipeline(uri), set(FEATURES)
     assert set(model_metadata(uri)["features"]) == set(model.feature_names_in_) == inputs

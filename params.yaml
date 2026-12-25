@@ -6,7 +6,7 @@ data:
   random_state: 42
 
 features:
-  exclude: [personal_status_sex, age, foreign_worker]   # protected attributes: audited, never trained on
+  exclude: [personal_status_sex, age, foreign_worker]   # never an input. Age enters the penalty below
 
 model:
   type: logistic_regression   # baseline | logistic_regression | gradient_boosting
@@ -26,7 +26,7 @@ gates:                        # a model that fails any gate is logged but never 
   min_roc_auc: 0.70           # it ranks applicants better than this
   min_brier_skill: 0.10       # its probabilities beat always predicting the base rate
                               # it must also cost less than approving everyone and reviewing everyone
-  min_saving_confidence: 0.90 # bootstrap confidence of that saving, out of fold on the training rows
+  min_saving_confidence: 0.90 # share of resamples of the training rows, out of fold, with that saving
 
 fairness:                     # for a logistic regression, on the same folds as the selection
   attribute: age              # used in training only: the model never gets it as an input
@@ -36,4 +36,4 @@ fairness:                     # for a logistic regression, on the same folds as 
 promotion:
   registered_model: credit-risk-sgc   # a champion trained on the earlier columns cannot score these
   alias: champion
-  min_confidence: 0.90        # bootstrap confidence that the challenger costs less than the champion
+  min_confidence: 0.90        # share of resamples in which the challenger costs less than the champion

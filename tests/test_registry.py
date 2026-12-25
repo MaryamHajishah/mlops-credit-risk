@@ -5,8 +5,9 @@ from mlflow.tracking import MlflowClient
 from sklearn.base import BaseEstimator, ClassifierMixin
 from skops.io.exceptions import UntrustedTypesFoundException
 
+from conftest import release as run
 from credit_risk.registry import champion_version, load_pipeline
-from credit_risk.train import EXPERIMENT, run
+from credit_risk.train import EXPERIMENT
 
 NAME = "credit-risk-sgc"
 
