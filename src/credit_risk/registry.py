@@ -55,6 +55,8 @@ def promote_if_better(
     The champion is loaded and scored again here. Comparing with a metric stored by an older run would
     be wrong as soon as the data, the split or the seed changes. If the split did change, the champion
     has already seen some of these rows, which favours it: the error is on the safe side.
+
+    A champion file with a type outside the allow-list stops the run, and the alias stays.
     """
     name, alias = cfg.registered_model, cfg.alias
     current = champion_version(client, name, alias)
@@ -64,7 +66,7 @@ def promote_if_better(
 
     uri = f"models:/{name}/{current}"
     threshold = model_metadata(uri).get("threshold", LEGACY_THRESHOLD)
-    proba = mlflow.sklearn.load_model(uri).predict_proba(X)[:, 1]
+    proba = load_pipeline(uri).predict_proba(X)[:, 1]
     result = paired_bootstrap(cost_per_row(y, proba, threshold, costs), challenger_cost)
 
     promoted = result["confidence"] >= cfg.min_confidence
