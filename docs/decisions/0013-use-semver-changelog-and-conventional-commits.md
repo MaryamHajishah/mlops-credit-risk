@@ -35,3 +35,5 @@ Chosen option: "SemVer 2.0.0, Keep a Changelog 1.1.0 and Conventional Commits 1.
 ### Confirmation
 
 Review of each pull request against the Definition of Done in [CONTRIBUTING.md](../../CONTRIBUTING.md#definition-of-done). No automated check exists for the commit format or for the three version numbers.
+
+25 December 2026: since version 0.6.0 the version numbers are checked by `test_every_file_has_the_same_version` in [test_documents.py](../../tests/test_documents.py). The commit format still has no automated check.

@@ -1,6 +1,7 @@
 # Weekly update pull requests for the three places that pin a dependency. CI tests each one.
 # cooldown: a release is only proposed once it is 7 days old, so a hijacked release is usually found and
-# pulled before it reaches this repo. Security updates are not delayed.
+# pulled before it reaches this repo. It would not delay security updates, but those are switched off in the
+# repository settings.
 version: 2
 updates:
   - package-ecosystem: github-actions # the commit SHAs in .github/workflows

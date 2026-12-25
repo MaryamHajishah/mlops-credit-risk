@@ -21,7 +21,7 @@ The dataset was donated to UCI in November 2019 to correct the Statlog copy of G
 - 700 good and 300 bad credits. Good means that the contract was complied with.
 - No missing values and no duplicate rows. "Unknown" is a published label of `savings` and `property`, where it shares a code with "none".
 - No names or direct identifiers. The rows describe real people, so no row is committed to this repository or stored in a model.
-- Three attributes are protected: personal status with sex, age, and foreign worker. They are used only for the audit.
+- Three attributes are protected: personal status with sex, age, and foreign worker. They are never an input of the model. All three are used for the audit, and age also for a penalty in training ([record 0021](decisions/0021-train-for-equal-opportunity-by-age.md)).
 
 **Bad credits are heavily oversampled.** The 30% base rate is a property of the sample and does not describe real applicants. Neither do the predicted probabilities, which are fitted to that rate. The decision threshold of 1/6 is right only for a population like this sample. For any other, the probabilities have to be corrected for its base rate first.
 
