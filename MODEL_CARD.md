@@ -18,6 +18,9 @@ real lending decisions: the data has 1,000 rows and is from Germany, 1973 to 197
 Bad credits are heavily oversampled in the data. The 30% base rate and the predicted probabilities do not
 describe real applicants, and the 1/6 threshold is right only for a population like this sample.
 
+**When it is not worth using.** The costs hide an assumption: a review of a bad applicant is counted as free, and the reviewer never errs. If a review costs only staff time, the model beats reviewing everyone only when that time costs more than 0.54, or 11% of the loss from one bad loan. At a realistic share of bad loans, such as 5%, the released threshold would be worse than approving everyone (0.50 per applicant against 0.25).
+[RESULTS.md](RESULTS.md#when-the-model-is-worth-using-make-audit) has both tables.
+
 In the EU, a system like this is regulated as a high-risk AI system and as part of a consumer credit
 process. [Regulation](#regulation) maps what the code does against those rules, and what it leaves out.
 
@@ -42,7 +45,12 @@ held-out applicants (stratified 20% split, seed 42):
 | Brier skill (0 is the base rate, 1 is perfect) | 0.148 |
 | Cost per applicant | 0.670 |
 
-Reviewing every applicant without a model costs 0.700, so on these rows the model passes the cost gate by 0.030. The
+Reviewing every applicant without a model costs 0.700, so on these rows the model passes the cost gate by 0.030. That alone is weak
+evidence: a bootstrap gives it a confidence of 0.62. Out of fold on the training rows the saving is 0.143 (95% interval 0.064 to
+0.217), with a confidence above 0.99, and 0.90 is needed ([record 0028](docs/decisions/0028-require-evidence-that-the-model-beats-no-model.md)).
+Those rows also chose the model, so that figure is slightly optimistic.
+
+The
 same model without the penalty costs 0.570 on them. That is an unusually large difference: over 50 random splits the
 penalty costs 0.014 more on average (sd 0.040), and 0.10 or more only on this split.
 
@@ -72,8 +80,9 @@ applicants under 26 and the others is tried at five strengths, on the training r
 | 0.3 | 0.557 | 0.002 | 0.005 | 0.767 | 0.750 | 0.807 | yes |
 | 1 | 0.568 | 0.013 | 0.008 | 0.764 | 0.773 | 0.818 |  |
 
-Among the penalties whose cost is within one standard error of the cheapest, the smallest that reaches 0.80 among good
-applicants is used. The 0.80 comes from US employment guidance (the "four-fifths rule"). Here it is a target and a
+Among the penalties whose cost is within one standard error of the cheapest, the smallest with a measured ratio of 0.80
+or more among good applicants is used. Its ratio of 0.807 has a 95% bootstrap interval of 0.61 to 1.01, without refitting the
+model, so the data does not show that the target is met. The 0.80 comes from US employment guidance (the "four-fifths rule"). Here it is a target and a
 warning level, not a legal limit.
 
 **What remains.** Out-of-fold decisions of the released model for the 800 training applicants, averaged over 10
@@ -110,7 +119,7 @@ judged group with its mean predicted risk and warns above 1.96 standard errors. 
 Each group is tested by itself, so about one well calibrated group in twenty is flagged by chance. The groups overlap, and the
 formula treats applicants as independent, so this is a screen and no proof.
 
-The penalty was chosen on 83 good applicants under 26, so the ratios are uncertain. Using age in training is itself a legal
+The penalty was chosen on 83 good applicants under 26, so the ratios are uncertain, as the interval above shows. Using age in training is itself a legal
 question that a real lender would have to settle first.
 
 Leaving the protected attributes out costs 0.006 cross-validated ROC AUC (0.776 to 0.770), well inside the noise, and
@@ -119,7 +128,9 @@ does not remove the gap by itself. `RESULTS.md` has the audit over all 1,000 app
 ## Limitations
 
 - **The penalised model would not replace an unpenalised champion.** On the held-out rows its confidence is 0.01, and 0.90
-  is needed. It is promoted in CI because the registry there is empty.
+  is needed. It was released because the registry in CI was empty before version 1.1.0. CI now compares each new model with the
+  released one ([record 0026](docs/decisions/0026-restore-the-champion-from-the-released-image.md)). A model trained by hand
+  with `--model` skips the search for a fairer version, could be cheaper and could replace the champion in a local registry.
 - **Hold-out reuse.** The 200 held-out rows judge one model per release, but earlier versions of this project scored
   all three candidates on them. They are not fresh evidence.
 - **Old, small data.** Amounts are in Deutsche Mark and went through a transformation that is not documented.
@@ -146,7 +157,7 @@ under Annex III, point 5(b). The Digital Omnibus on AI moved the date these obli
 
 | Article | What the code does | What is missing |
 |---|---|---|
-| 9 Risk management | gates on skill and cost, a search for a fairer model, promotion only with bootstrap evidence, a registry error never promotes | a written risk register and misuse analysis |
+| 9 Risk management | gates on skill and cost, with evidence for the saving, a search for a fairer model, promotion only with bootstrap evidence, a registry error never promotes | a written risk register and misuse analysis |
 | 10 Data governance | data contract, SHA-256 of the data, a [datasheet](docs/datasheet.md) with the codebook, protected attributes kept out of the model and audited by the groups the data records | data that represents today's applicants |
 | 11 Technical documentation | README, this card, `RESULTS.md`, every MLflow run with parameters, data hash and metrics | the Annex IV structure |
 | 12 Record-keeping | with `PREDICTION_LOG`: time, request id, model version and training run, inputs, score, decision and reasons for every request | retention rules, tamper-proof storage |
@@ -162,7 +173,7 @@ under Annex III, point 5(b). The Digital Omnibus on AI moved the date these obli
 |---|---|---|
 | 18(8) Automated assessment: right to human intervention, a clear explanation, to give one's view and ask for a review | `review` sends the case to a person; the reasons are what the explanation starts from | the explanation to the applicant and the appeal process, which are the lender's |
 | 18(3) No special categories of personal data (GDPR Art. 9) | none among the inputs | |
-| 6 Non-discrimination on the grounds in Art. 21 of the Charter, including nationality, sex and age | personal status (which includes sex), age and foreign-worker status are not inputs; approval rates are audited by the groups the data records | proxies remain. Differences by sex cannot be measured, and the foreign-worker group is too small to judge. The approval ratio by age is 0.750, and 0.807 among good applicants, after a penalty that uses age in training. Whether a lender may use it that way is a legal question |
+| 6 Non-discrimination on the grounds in Art. 21 of the Charter, including nationality, sex and age | personal status (which includes sex), age and foreign-worker status are not inputs; approval rates are audited by the groups the data records | proxies remain. Differences by sex cannot be measured, and the foreign-worker group is too small to judge. The approval ratio by age is 0.750, and 0.807 among good applicants (95% interval 0.61 to 1.01), after a penalty that uses age in training. Whether a lender may use it that way is a legal question |
 
 The AI Act's own right to an explanation (Art. 86) applies only where no other EU law gives one, so for
 consumer credit, Art. 18(8) of the Directive is the rule that applies.

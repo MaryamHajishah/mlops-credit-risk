@@ -11,6 +11,7 @@ An assessment of version 1.0.0 against the [OWASP API Security Top 10 2023](http
 | `POST /predict` | a decision, a probability and up to 3 reasons for the answers in the request | the lender's own application |
 | `GET /health`, `GET /ready` | alive or not, and the model version | the cluster |
 | `GET /metrics` | counts, response times, the distribution of the scores, the model version | the monitoring system |
+| `GET /` | a redirect to `/docs` | developers |
 | `GET /docs`, `GET /redoc`, `GET /openapi.json` | the description of the API | developers |
 
 All of them answer on port 8000, to everyone who can reach it. With `PREDICTION_LOG` set, the service also writes every applicant's answers to a file. The Kubernetes deployment does not set it.
