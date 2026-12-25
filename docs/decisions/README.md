@@ -1,5 +1,15 @@
 # Decision records
 
+Read these five first:
+
+1. [0003](0003-promote-on-cost-with-a-paired-bootstrap.md): a new model must be shown to be cheaper.
+2. [0026](0026-restore-the-champion-from-the-released-image.md): it is compared with the model that is really released.
+3. [0028](0028-require-evidence-that-the-model-beats-no-model.md): it must be shown to beat no model.
+4. [0019](0019-choose-the-candidate-by-cross-validation.md): the held-out rows never choose the model.
+5. [0021](0021-train-for-equal-opportunity-by-age.md): fairness by age is trained for, and the gap is published.
+
+## All records
+
 A record starts as proposed and becomes accepted when its decision is made. An accepted record is not rewritten: a new record supersedes it, and the old one is marked superseded. A dated line at the end can say that a gap it describes was closed later.
 
 | Number | Title | Status |

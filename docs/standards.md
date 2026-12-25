@@ -1,39 +1,30 @@
 # Standards and goals
 
-"Done" here means ten goals, each tied to a published standard.
-
-## Standards used
-
-| Part | Standard | Taken from it |
-|---|---|---|
-| Quality goals | ISO/IEC 25010:2023 and ISO/IEC 25059:2023 (AI systems) | the vocabulary of the goals |
-| ML lifecycle | CRISP-ML(Q), Studer et al. 2021 | phases, each with quality assurance |
-| ML production readiness | The ML Test Score, Breck et al. 2017 | 28 tests in four sections |
-| Data quality | ISO/IEC 5259-1 and 5259-2:2024, Datasheets for Datasets (Gebru et al.) | provenance, sampling and codebook, documented and checked |
-| Model documentation | Model Cards (Mitchell et al. 2019) | intended use, performance, limits, fairness |
-| Decision records | MADR 4.0.0 | one short record per significant decision |
-| Change control | pull requests into a protected `main` (GitHub ruleset) | no direct pushes, required checks |
-| Versions and history | SemVer 2.0.0, Keep a Changelog 1.1.0, Conventional Commits 1.0.0 | version meaning, changelog, commit messages |
-| Build integrity | SLSA Build Level 2 through GitHub artifact attestations, OpenSSF Scorecard checks | signed provenance, pinned dependencies, least privilege |
-| Vulnerabilities | the policy in [SECURITY.md](../SECURITY.md) | no known fixable HIGH or CRITICAL ships |
-| API security | OWASP API Security Top 10 2023 | a threat checklist |
-| Kubernetes workload | Pod Security Standards, Restricted profile | non-root, no privilege escalation, capabilities dropped |
-| Instructions for coding agents | AGENTS.md | one rule file every agent reads |
-| Credit regulation | EU AI Act Annex III 5(b), Directive (EU) 2023/2225, GDPR Art. 22 | the map in [MODEL_CARD.md](../MODEL_CARD.md#regulation) |
-
-These standards guide the project. Nothing here has been certified or audited against them.
+"Done" here means ten goals, each tied to a published standard. The standards guide the project. Nothing here has been certified or audited against them.
 
 ## Goals
 
-| Goal | Quality characteristic | Done when | Evidence | Status |
-|---|---|---|---|---|
-| G1 Change control | maintainability | every change reaches `main` through a pull request with green required checks | the `protect-main` ruleset, [record 0012](decisions/0012-change-main-through-pull-requests.md) | met since pull request [#6](https://github.com/MaryamHajishah/mlops-credit-risk/pull/6). Before it, the first three commits were pushed directly and pull request [#2](https://github.com/MaryamHajishah/mlops-credit-risk/pull/2) was merged with a failing `image` check |
-| G2 Build integrity | security, integrity | the published image has signed SLSA provenance and a signed SBOM that `gh attestation verify` accepts, no fixable HIGH or CRITICAL vulnerability, and every action is pinned by SHA | the `image` job in [ci.yml](../.github/workflows/ci.yml), [record 0011](decisions/0011-pin-and-sign-the-supply-chain.md) | met since 23 December 2026 (run [51214488883](https://github.com/MaryamHajishah/mlops-credit-risk/actions/runs/51214488883)), last checked for commit `65c58a4` (run [51697991038](https://github.com/MaryamHajishah/mlops-credit-risk/actions/runs/51697991038)) |
-| G3 Reproducibility | reliability | a clean CI run gives the numbers in RESULTS.md from the same data hash and lockfile, and a dev container rebuilds the development environment | the step "Fail if RESULTS.md does not show the numbers of this run" in [ci.yml](../.github/workflows/ci.yml) with [check_results.py](../scripts/check_results.py), [RESULTS.md](../RESULTS.md), `sha256` in [params.yaml](../params.yaml), [uv.lock](../uv.lock), [devcontainer.json](../.devcontainer/devcontainer.json) | partly met. From version 0.6.0 CI fails if the model choice, the penalty choice, the release, the evidence for the cost gate, the figures by group or the calibration warnings differ from RESULTS.md. The tables of `make audit`, the drift example, the response times and the image size are still measured by hand, and CI does not build the dev container |
-| G4 Data correctness | functional correctness | provenance, sampling and codebook are documented and checked against the dataset maintainers' correction, and no analysis uses an attribute the data cannot recover | the [datasheet](datasheet.md), the code-table and hash tests in [test_data.py](../tests/test_data.py), `test_the_audit_has_no_sex_group` in [test_evaluate.py](../tests/test_evaluate.py), records [0017](decisions/0017-use-the-south-german-credit-release.md) and [0018](decisions/0018-audit-only-groups-the-data-can-recover.md) | met from version 0.4.0 |
-| G5 Model quality and fairness | functional correctness, robustness | ROC AUC is at least 0.70, Brier skill at least 0.10, cost is below the no-model policy, with a bootstrap confidence of 0.90 or more on the training rows, and promotion needs bootstrap confidence 0.90 or more; the model is chosen without the held-out rows; training looks for a fairer model of equal cost, and every approval ratio below 0.80 for a valid group is published as a warning | `selection`, `gates`, `fairness` and `promotion` in [params.yaml](../params.yaml), [RESULTS.md](../RESULTS.md), [MODEL_CARD.md](../MODEL_CARD.md#fairness), [test_select.py](../tests/test_select.py), [test_penalty.py](../tests/test_penalty.py), records [0018](decisions/0018-audit-only-groups-the-data-can-recover.md), [0019](decisions/0019-choose-the-candidate-by-cross-validation.md), [0021](decisions/0021-train-for-equal-opportunity-by-age.md), [0026](decisions/0026-restore-the-champion-from-the-released-image.md) and [0028](decisions/0028-require-evidence-that-the-model-beats-no-model.md) | met from version 0.5.0, with open points: the approval ratio by age is 0.750 among all applicants and 0.807 among good ones (95% interval 0.61 to 1.01, so the target of 0.80 is not shown to be met), the predicted risk of three groups does not fit the observed one, among them applicants under 26 ([record 0024](decisions/0024-warn-about-calibration-by-group.md)), and the held-out cost of 0.670 passes the gate by 0.030, with a confidence of only 0.62. A review of a bad applicant is counted as free, and the model is not worth using if a review costs little or bad loans are rare ([record 0027](decisions/0027-say-what-a-review-is-assumed-to-cost.md)). The held-out rows were already seen by earlier versions |
-| G6 Transparency and intervenability | transparency, intervenability | every decision returns reasons by the method in its record, the model never refuses anyone on its own, and the documents agree with the code | [record 0020](decisions/0020-give-reasons-against-the-average-applicant.md), [test_serve.py](../tests/test_serve.py), [test_explain.py](../tests/test_explain.py) | met from version 0.5.0. CI compares part of the documents with the code: the tables of the release in RESULTS.md, the version numbers and the roll back command. A person checks the rest, last for version 1.0.0 |
-| G7 ML production readiness | all, through the ML Test Score | the ML Test Score is above 2 in every section; a test that needs production labels is marked not applicable, never simulated | the [assessment](ml-test-score.md) of all 28 tests | met from version 0.6.0, narrowly: the final score is 2.5, from model development. The other sections have 3.5, 4.5 and 3. Without the half point for a check by hand (Model 6) it would be 2.0 and not met. 9 tests are not done, among them a review by a second person, a tried roll back of the deployed image and an alert on the age of the model. 3 are not applicable |
-| G8 Service security | security | each OWASP API Top 10 2023 risk has an assessment and a decision, and the Kubernetes deployment passes the Restricted profile in enforce mode | the [assessment](api-security.md) of all 10 risks, [record 0023](decisions/0023-leave-access-control-to-a-gateway.md), the namespace in [k8s.yaml](../deploy/k8s.yaml) and the `image` job in [ci.yml](../.github/workflows/ci.yml), which also shows that the namespace refuses a privileged pod | met from version 0.6.0 as defined: each risk has an assessment and a decision, and the deployment runs under the enforced profile. That does not make the API safe to expose: 3 risks are not met and 4 are partly met, because authentication, rate limits and TLS are left to a gateway that is not part of this project |
-| G9 Decision traceability | maintainability | every significant decision has a record, and every release has a SemVer tag and a changelog entry | [decision records](decisions/README.md), [CHANGELOG.md](../CHANGELOG.md) | met since v0.3.0: every release from v0.3.0 to v0.6.0 is tagged. Versions 0.1.0 and 0.2.0 were never tagged |
-| G10 Resource budget | performance efficiency | builds, tests and training run on free tiers (GitHub Actions, Codespaces) | `ubuntu-latest` runners in [ci.yml](../.github/workflows/ci.yml), [devcontainer.json](../.devcontainer/devcontainer.json) | met |
+| Goal | Done when | Status and evidence |
+|---|---|---|
+| G1 Change control | every change reaches `main` through a pull request with green required checks | met since pull request [#6](https://github.com/MaryamHajishah/mlops-credit-risk/pull/6) ([record 0012](decisions/0012-change-main-through-pull-requests.md)). Before it, three commits were pushed directly and pull request [#2](https://github.com/MaryamHajishah/mlops-credit-risk/pull/2) was merged with a failing `image` check |
+| G2 Build integrity | the published image has signed provenance and a signed list of its packages, no fixable HIGH or CRITICAL vulnerability, and every action is pinned | met since 23 December 2026, last checked in run [51718394501](https://github.com/MaryamHajishah/mlops-credit-risk/actions/runs/51718394501) ([SECURITY.md](../SECURITY.md)) |
+| G3 Reproducibility | a clean CI run gives the numbers in RESULTS.md, and a dev container rebuilds the environment | **partly met.** CI compares the tables marked `make pipeline` ([check_results.py](../scripts/check_results.py)). The other figures are measured by hand, and CI does not build the dev container |
+| G4 Data correctness | provenance, sampling and codebook are documented and checked, and no analysis uses an attribute the data cannot recover | met ([datasheet](datasheet.md), [test_data.py](../tests/test_data.py)) |
+| G5 Model quality and fairness | the model passes the `gates` and the `promotion` rule in [params.yaml](../params.yaml), is chosen without the held-out rows, and every approval ratio below 0.80 is published | met, with open points: the target of 0.80 by age is not shown to be met, the predicted risk of three groups does not fit, the held-out saving is weak evidence, those rows were seen before, and the model is not worth using if a review costs little or bad loans are rare ([model card](../MODEL_CARD.md#fairness), [results](../RESULTS.md)) |
+| G6 Transparency | every decision returns reasons, the model never refuses anyone on its own, and the documents agree with the code | met. CI compares the release tables, the version numbers, and the roll back and `docker run` commands. A person checks the rest |
+| G7 ML production readiness | the ML Test Score is above 2 in every section, and nothing is simulated | met narrowly, with 2.5. Without the half point for Model 6 it would be 2.0 and not met. 9 of the 28 tests are not done and 3 are not applicable ([assessment](ml-test-score.md)) |
+| G8 Service security | each OWASP API risk has an assessment and a decision, and the deployment passes the Restricted profile | met as defined, which does not make the API safe to expose: 3 risks are not met and 4 are partly met ([assessment](api-security.md)) |
+| G9 Decision traceability | every significant decision has a record, and every release a tag and a changelog entry | met since v0.3.0 ([records](decisions/README.md)). Versions 0.1.0 and 0.2.0 were never tagged |
+| G10 Resource budget | builds, tests and training run on free tiers | met ([ci.yml](../.github/workflows/ci.yml)) |
+
+## Standards used
+
+| Part | Standard |
+|---|---|
+| Quality goals | ISO/IEC 25010:2023 and 25059:2023 |
+| ML lifecycle and readiness | CRISP-ML(Q), The ML Test Score |
+| Data and model documents | ISO/IEC 5259-1 and 5259-2:2024, Datasheets for Datasets, Model Cards |
+| Decisions, versions, history | MADR 4.0.0, SemVer 2.0.0, Keep a Changelog 1.1.0, Conventional Commits 1.0.0 |
+| Build integrity | SLSA Build Level 2, OpenSSF Scorecard |
+| API and Kubernetes | OWASP API Security Top 10 2023, Pod Security Standards (Restricted) |
+| Credit regulation | EU AI Act Annex III 5(b), Directive (EU) 2023/2225, GDPR Art. 22 ([map](../MODEL_CARD.md#regulation)) |
