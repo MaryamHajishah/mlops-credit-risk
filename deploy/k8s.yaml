@@ -1,8 +1,19 @@
 # The API on Kubernetes. Tested on kind (see `make kind`).
+# The namespace refuses every pod that breaks the Restricted profile of the Pod Security Standards. The version
+# is pinned, so a cluster update cannot change the rules unnoticed: raise it with the kind node in CI.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: credit-risk
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.37
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: credit-risk
+  namespace: credit-risk
   labels: {app: credit-risk}
 spec:
   replicas: 2
@@ -17,6 +28,7 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8000"
     spec:
+      automountServiceAccountToken: false # the API never calls the cluster
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -54,6 +66,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: credit-risk
+  namespace: credit-risk
 spec:
   selector: {app: credit-risk}
   ports:
@@ -63,6 +76,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: credit-risk
+  namespace: credit-risk
 spec:
   minAvailable: 1
   selector:
