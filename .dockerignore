@@ -4,4 +4,5 @@
 !README.md
 !src
 !dist/model
+!dist/demo/model
 **/__pycache__

@@ -18,7 +18,8 @@ RUN useradd --uid 1000 --create-home app
 WORKDIR /app
 COPY --from=build /app/.venv ./.venv
 # `make export` writes the champion here, so the image needs no registry and one tag is one model.
-COPY dist/model ./model
+ARG MODEL=dist/model
+COPY ${MODEL} ./model
 ENV PATH="/app/.venv/bin:$PATH" MODEL_URI=/app/model PYTHONUNBUFFERED=1 MLFLOW_DISABLE_TELEMETRY=true
 USER 1000
 EXPOSE 8000
