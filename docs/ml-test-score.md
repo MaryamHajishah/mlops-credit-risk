@@ -1,20 +1,20 @@
 # ML Test Score
 
-Version 1.1.0 against the 28 tests of [The ML Test Score](https://research.google.com/pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf) (Breck et al., 2017). A self-assessment of 25 December 2026 that nobody outside has checked.
+Version 2.0.0 against the 28 tests of [The ML Test Score](https://research.google.com/pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf) (Breck et al., 2017). A self-assessment of 25 December 2026 that nobody outside has checked.
 
-A test that a system runs repeatedly gives 1 point, one that is done by hand and documented 0.5. A partly covered test counts as not done. A test that needs live traffic or repayment outcomes is not applicable, and does not count as passed. A point says that a test is carried out, not that its result is good: Data 2, Model 6 and Model 7 report problems. The final score is the lowest section.
+A test that a system runs repeatedly gives 1 point, one that is done by hand and documented 0.5. A partly covered test counts as not done. A test that needs live traffic or repayment outcomes is not applicable, and does not count as passed. A point says that a test is carried out, not that its result is good: Data 2 and Model 7 report problems. The final score is the lowest section.
 
 ## Result
 
 | Section | Points |
 |---|---|
 | Features and data | 3.5 |
-| Model development | 2.5 |
+| Model development | 2 |
 | ML infrastructure | 4.5 |
 | Monitoring | 3 |
-| **Final score, the lowest section** | **2.5** |
+| **Final score, the lowest section** | **2** |
 
-The paper calls a score above 2 and up to 3 "Reasonably tested, but it's possible that more of those tests and procedures may be automated." It is close: a reader who does not accept the half point for Model 6 gets 2.0, and goal G7 in [standards.md](standards.md) would not be met.
+The paper reads a score above 1 and up to 2 as a first pass at production that needs more work. Goal G7 in [standards.md](standards.md) asks for more than 2 and is **not met**. Versions 1.0.0 and 1.1.0 claimed 2.5, with half a point for Model 6 that the rule above does not allow.
 
 ## Features and data
 
@@ -37,7 +37,7 @@ The paper calls a score above 2 and up to 3 "Reasonably tested, but it's possibl
 | Model 3: All hyperparameters have been tuned | not done | 0 | Only the fairness penalty is searched |
 | Model 4: The impact of model staleness is known | not applicable | | Needs newer data with outcomes |
 | Model 5: A simpler model is not better | automated | 1 | Each run compares three candidates and takes the simplest that is good enough |
-| Model 6: Model quality is sufficient on important data slices | by hand | 0.5 | Each run tests calibration by protected group and flags three of six ([results](../RESULTS.md#calibration-warnings-make-pipeline)). Slices by purpose, amount or duration are not measured, and no slice is compared with the previous model |
+| Model 6: Model quality is sufficient on important data slices | not done | 0 | Partly covered. Each run tests calibration by protected group and flags three of six ([results](../RESULTS.md#calibration-by-group-make-pipeline)). Slices by purpose, amount or duration are not measured, and no slice is compared with the previous model |
 | Model 7: The model is tested for considerations of inclusion | automated | 1 | Each run compares approval rates by group. Two warnings at the moment. Sex cannot be tested with this data |
 
 ## ML infrastructure
@@ -50,7 +50,7 @@ The paper calls a score above 2 and up to 3 "Reasonably tested, but it's possibl
 | Infra 4: Model quality is validated before serving | automated | 1 | Gates, then the comparison with the released model ([test_train.py](../tests/test_train.py), [test_restore.py](../tests/test_restore.py)) |
 | Infra 5: The model is debuggable | by hand | 0.5 | The effect of each answer for one applicant ([results](../RESULTS.md#reasons)). No tool shows each step |
 | Infra 6: Models are canaried before serving | not done | 0 | The exact model scores a made-up applicant first, but none gets a small share of live traffic |
-| Infra 7: Serving models can be rolled back | not done | 0 | Partly covered. CI runs the command of the [README](../README.md#how-a-model-gets-released) for a registry. Going back to an earlier image was never tried |
+| Infra 7: Serving models can be rolled back | not done | 0 | Partly covered. The tests run the command of the [runbook](runbook.md#roll-back) for a registry. CI has a step that goes back to an earlier image, and it has not passed on `main` yet |
 
 ## Monitoring
 
@@ -64,4 +64,4 @@ The paper calls a score above 2 and up to 3 "Reasonably tested, but it's possibl
 | Monitor 6: Computing performance has not regressed | by hand | 0.5 | Response times are in the [results](../RESULTS.md#reasons) and `/metrics`, but no alert uses them |
 | Monitor 7: Prediction quality has not regressed | not applicable | | Needs repayment outcomes |
 
-What would raise the score, in this order: a review by a second person, a tried roll back of the deployed image, the age of the model in `/metrics`.
+What would raise the score: a review of each model by a second person, or quality by purpose, amount and duration against the previous model.

@@ -29,7 +29,7 @@ The dataset was donated to UCI in 2019 to correct the Statlog copy of German Cre
 
 [schema.py](../src/credit_risk/schema.py) has every column with its German name, codes and labels, and a test compares them with the [published code table](../tests/codetable.txt). The number of rows for each label is in the [longer codebook at v1.1.0](https://github.com/MaryamHajishah/mlops-credit-risk/blob/v1.1.0/docs/datasheet.md#codebook).
 
-No row has the purpose "education". It is still an accepted value.
+No row has the purpose "education". It is still an accepted value, and such an applicant goes to review.
 
 ## Collection
 
