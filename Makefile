@@ -33,4 +33,4 @@ kind:                                                             # deploy the i
 	kind get clusters | grep -qx credit-risk || kind create cluster --name credit-risk --wait 120s
 	kind load docker-image $(IMAGE) --name credit-risk
 	kubectl --context kind-credit-risk apply -f deploy/k8s.yaml
-	kubectl --context kind-credit-risk rollout status deployment/credit-risk --timeout 180s
+	kubectl --context kind-credit-risk --namespace credit-risk rollout status deployment/credit-risk --timeout 180s

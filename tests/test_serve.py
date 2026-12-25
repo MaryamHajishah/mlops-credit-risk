@@ -1,4 +1,6 @@
+import asyncio
 import json
+import stat
 
 import mlflow
 import pytest
@@ -92,6 +94,42 @@ def test_missing_field_and_infinity_are_rejected(api):
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize("chunked", [False, True])
+def test_an_oversized_body_is_refused(api, chunked):
+    """With and without a Content-Length header. The limit itself still reaches the validation."""
+    body = json.dumps(serve.EXAMPLE).encode()
+
+    def post(size):
+        content = body.ljust(size)  # spaces after the JSON are valid
+        parts = (content[i : i + 1000] for i in range(0, size, 1000))
+        headers = {"content-type": "application/json"}
+        return api.post("/predict", content=parts if chunked else content, headers=headers)
+
+    assert post(serve.MAX_BODY).status_code == 503  # accepted, and there is no model in this test
+    refused = post(serve.MAX_BODY + 1)
+    assert refused.status_code == 413 and "over 16384 bytes" in refused.json()["detail"]
+
+
+def test_an_endless_body_is_not_read_to_the_end(api):
+    sent = []
+
+    def endless():
+        for _ in range(1000):
+            sent.append(1)
+            yield b" " * 1000
+
+    async def receive():
+        return {"type": "http.request", "body": next(stream), "more_body": True}
+
+    async def send(message):
+        answers.append(message)
+
+    stream, answers = endless(), []
+    scope = {"type": "http", "method": "POST", "path": "/predict", "headers": []}
+    asyncio.run(serve.BodyLimit(None)(scope, receive, send))
+    assert answers[0]["status"] == 413 and len(sent) == 17
+
+
 def test_without_a_model_the_process_is_alive_but_not_ready(api):
     assert api.get("/health").status_code == 200
     assert api.get("/ready").status_code == 503
@@ -164,3 +202,12 @@ def test_metrics_and_prediction_log(api, workspace, tmp_path, monkeypatch):
     assert len(lines) == serve.MIN_ROWS
     record = json.loads(lines[0])
     assert record["features"]["duration"] == 72 and record["model_version"] == "1"
+    assert record["model_run_id"] == serve.model_run_id(f"models:/{NAME}@champion") is not None
+
+
+def test_only_the_owner_can_read_a_new_prediction_log(api, workspace, tmp_path, monkeypatch):
+    run(workspace)
+    log = tmp_path / "predictions.jsonl"
+    monkeypatch.setattr(serve, "PREDICTION_LOG", str(log))
+    assert api.post("/predict", json=SAFE).status_code == 200
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600

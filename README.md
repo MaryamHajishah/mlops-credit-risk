@@ -6,7 +6,7 @@ Trains a credit-risk model, looks for a fairer version of equal cost, refuses to
 [![Python](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2FMaryamHajishah%2Fmlops-credit-risk%2Fmain%2Fpyproject.toml)](pyproject.toml)
 [![License](https://img.shields.io/github/license/MaryamHajishah/mlops-credit-risk)](LICENSE)
 
-[Quick start](#quick-start) · [How a model gets released](#how-a-model-gets-released) · [Results](RESULTS.md) · [Model card](MODEL_CARD.md) · [Datasheet](docs/datasheet.md) · [Standards](docs/standards.md) · [Changelog](CHANGELOG.md) · [Limitations](#limitations)
+[Quick start](#quick-start) · [How a model gets released](#how-a-model-gets-released) · [Results](RESULTS.md) · [Model card](MODEL_CARD.md) · [Datasheet](docs/datasheet.md) · [Standards](docs/standards.md) · [ML Test Score](docs/ml-test-score.md) · [API security](docs/api-security.md) · [Changelog](CHANGELOG.md) · [Limitations](#limitations)
 
 <p align="center">
   <picture>
@@ -29,10 +29,10 @@ A classifier with a ROC AUC of 0.75 can still make bad decisions. The South Germ
 | Training looks for a fairer model of equal cost | good applicants under 26 are approved at 0.81 of the rate of the others, up from 0.72, at the same cross-validated cost. The ratio among all applicants is 0.75, which is a warning | `make pipeline`, [record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md) |
 | A registry outage cannot promote a model | the run fails and the champion stays | [test_train.py](tests/test_train.py) |
 | Protected attributes stay out | dropping them costs 0.006 cross-validated ROC AUC, inside the noise. Age is used in training only, to narrow the gap | `make audit`, [model card](MODEL_CARD.md) |
-| Invalid input gets a 422 | unknown category, out of range, infinity, protected attribute | [test_serve.py](tests/test_serve.py) |
+| Invalid input is refused | 422 for an unknown category, a number out of range, infinity or a protected attribute, 413 for a body over 16 KiB | [test_serve.py](tests/test_serve.py) |
 | A new champion is served without a restart | alias checked every 60 s, the old model keeps serving if the registry is down | [test_serve.py](tests/test_serve.py) |
 | Drift is detected | 400 applicants from the same dataset: score PSI 0.02, exit 0. Larger and longer loans: PSI 0.58 and 2.37, exit 1 | [Monitoring](#monitoring) |
-| The image runs on its own | model inside, non-root, read-only file system on Kubernetes | `make image smoke kind` |
+| The image runs on its own | model inside, non-root, read-only file system, in a namespace that enforces the Restricted profile | `make image smoke kind` |
 | Every decision says why | up to 3 answers that raise the risk most above that of the average applicant | [test_explain.py](tests/test_explain.py), [Serving](#serving) |
 | The published image can be traced | signed SLSA build provenance and SBOM, no fixable HIGH or CRITICAL vulnerability | [Supply chain](#supply-chain) |
 
@@ -78,6 +78,7 @@ ok    reasons: 3 given
 ok    unknown category refused: HTTP 422
 ok    out of range refused: HTTP 422
 ok    protected attribute refused: HTTP 422
+ok    oversized body refused: HTTP 413
 ok    metrics: HTTP 200
 ```
 
@@ -133,11 +134,13 @@ curl -s localhost:8000/predict -H 'content-type: application/json' -d '{"duratio
 
 **Reasons.** Each answer is replaced, one at a time, by every value it takes in the training data, and the log-odds of default are averaged with the training shares as weights. The answer's effect is the applicant's log-odds minus that average. `effect` gives it as a difference in default probability. The three largest positive effects are returned, so an answer that is average or better is never a reason, and a low-risk applicant can get fewer than three. For the served logistic regression the log-odds effect equals the SHAP value for independent features. The method works for any model and needs one extra call to the model per request ([record 0020](docs/decisions/0020-give-reasons-against-the-average-applicant.md)). The EU Consumer Credit Directive, in force since 20 November 2026, gives an applicant the right to a clear explanation when an automated assessment is involved; these reasons are what the person handling a `review` starts from. See the [model card](MODEL_CARD.md#regulation).
 
-The threshold, the feature list, the drift reference and the distribution of each answer are stored inside the model, so serving cannot disagree with training. `/health` is the liveness probe, `/ready` the readiness probe, `/metrics` is for Prometheus. The API refuses pickled models, because loading a pickle can run code. It loads skops files, with an allow-list of types kept in this repository and not in the model file.
+The threshold, the feature list, the drift reference and the distribution of each answer are stored inside the model, so serving cannot disagree with training. `/health` is the liveness probe, `/ready` the readiness probe, `/metrics` is for Prometheus. The API refuses pickled models, because loading a pickle can run code. It loads skops files, with an allow-list of types kept in this repository and not in the model file. The promotion step loads the champion the same way.
+
+The API has no authentication, no rate limit and no TLS, so it must not be exposed without a gateway that adds them. The [assessment against the OWASP API Security Top 10](docs/api-security.md) says what is covered and what is not, and [record 0023](docs/decisions/0023-leave-access-control-to-a-gateway.md) gives the reasons.
 
 ## Monitoring
 
-`/metrics` exposes decisions by model version, latency, the score distribution, failed registry checks and a live Population Stability Index (PSI) of the last 1,000 scores. With `PREDICTION_LOG` set, each decision is also written as a JSON line, and the drift report compares every input with the training data:
+`/metrics` exposes decisions by model version, latency, the score distribution, failed registry checks and a live Population Stability Index (PSI) of the last 1,000 scores. With `PREDICTION_LOG` set, each decision is also written as a JSON line, and the drift report compares every input with the training data. It stops if the latest lines come from another training run than the model it is given. The file holds what applicants answered, so a new one can be read only by its owner, and nothing deletes old lines:
 
 ```bash
 PREDICTION_LOG=predictions.jsonl make serve                                  # terminal 1
@@ -159,10 +162,11 @@ drift: duration, amount. Check the source data, then retrain.
 
 | Job | What it does | What it blocks |
 |---|---|---|
-| `test` | ruff, zizmor on the workflows, 130 tests on synthetic data with a private MLflow backend, coverage of at least 85% | a broken rule or an untested one, an unpinned action |
-| `train` | downloads the data, chooses one of three candidates and a penalty, trains the model, exports the champion and scores the example stored with it, writes both choices, the release, the warnings and the approval rates by group to the job summary | changed data, a model that fails its gates, a model that cannot score its own example |
-| `image` | builds the image with the champion inside, scans it with Trivy, writes an SBOM, runs it, deploys it to a kind cluster, calls it from outside | a HIGH or CRITICAL vulnerability that an update would fix, an image that builds but cannot serve |
+| `test` | ruff, zizmor on the workflows, 168 tests on synthetic data with a private MLflow backend, coverage of at least 85% | a broken rule or an untested one, an unpinned action |
+| `train` | downloads the data, chooses one of three candidates and a penalty, trains the model, exports the champion and scores the example stored with it, writes both choices, the release, the warnings and the approval rates by group to the job summary, and compares them with RESULTS.md | changed data, a number that differs from RESULTS.md, a model that fails its gates, a model that cannot score its own example |
+| `image` | builds the image with the champion inside, scans it with Trivy, writes an SBOM, runs it, deploys it to a kind cluster, calls it from outside, sends the cluster a privileged pod | a HIGH or CRITICAL vulnerability that an update would fix, an image that builds but cannot serve, a namespace that accepts the privileged pod |
 | publish | on `main`, pushes the image that passed these checks (it is not rebuilt), waits until the registry returns its digest and signs its build provenance and SBOM | |
+| `scorecard` | weekly and on `main`, runs the [OpenSSF Scorecard](https://github.com/ossf/scorecard) checks and uploads the results to code scanning | |
 
 ### Supply chain
 
@@ -190,9 +194,10 @@ gh attestation verify oci://ghcr.io/maryamhajishah/mlops-credit-risk:latest -R M
 | PSI in a few lines of NumPy | Evidently | one formula is enough here, and it adds nothing to the image | [0008](docs/decisions/0008-compute-drift-with-psi-in-numpy.md) |
 | SQLite tracking store | a tracking server | one developer; `MLFLOW_TRACKING_URI` points at a server without code changes | [0004](docs/decisions/0004-track-and-register-models-in-mlflow.md) |
 | Reasons against the average over all applicants | the SHAP library, or the most common answer | the same result as SHAP for the served model, nothing added to the image, and an answer that is better than average is never a reason; it leaves out interactions between answers | [0020](docs/decisions/0020-give-reasons-against-the-average-applicant.md) |
-| A made-up typical applicant as the MLflow input example | a row from the data | no real person's data is stored in the model or the image | [0010](docs/decisions/0010-use-a-synthetic-input-example.md) |
+| A made-up typical applicant as the MLflow input example | a row from the data | no real person's data is stored in the model or the image | [0022](docs/decisions/0022-use-a-synthetic-input-example.md) |
 | Actions pinned to commit SHAs, updated after 7 days | version tags | a tag can be moved; a week gives time for a hijacked release to be found | [0011](docs/decisions/0011-pin-and-sign-the-supply-chain.md) |
 | South German Credit | the Statlog copy of German Credit | the Statlog labels are wrong for many columns, so a reason built on them can be false | [0017](docs/decisions/0017-use-the-south-german-credit-release.md) |
+| Authentication and rate limits left to a gateway | an API key checked by the service | there are no users, and a home-made key check would look like protection it does not give | [0023](docs/decisions/0023-leave-access-control-to-a-gateway.md) |
 | Telemetry off (`MLFLOW_DISABLE_TELEMETRY`) | MLflow's default | a credit service should make no outbound calls nobody asked for | no record |
 
 ## Limitations
@@ -206,7 +211,8 @@ gh attestation verify oci://ghcr.io/maryamhajishah/mlops-credit-risk:latest -R M
 - Groups under 50, such as foreign workers, are not judged at all.
 - Using age in training is a legal question that a real lender would have to settle first.
 - The registry in CI starts empty on every run. A comparison across releases needs a tracking server.
-- No authentication or TLS on the API: it expects to sit behind a gateway.
+- No authentication, rate limit or TLS on the API. It needs a gateway in front, and there is none here ([API security](docs/api-security.md)).
+- The [ML Test Score](docs/ml-test-score.md) is 2.5. Among other things, no second person reviews the code, no roll back was ever tried, and nothing reports the age of the served model.
 - Drift is measured on inputs and scores. Without repayment outcomes, a change in their relation to default goes unseen.
 - Retraining is started by a person.
 - Reasons treat the answers as independent and leave out interactions. They match SHAP values only for an additive model on the log-odds scale, such as the served logistic regression.
@@ -218,11 +224,11 @@ gh attestation verify oci://ghcr.io/maryamhajishah/mlops-credit-risk:latest -R M
 ```text
 params.yaml        every setting that changes a run
 src/credit_risk/   schema, data, validate, config, select, train, penalty, evaluate, explain, registry, export, serve, monitor, audit
-tests/             130 tests, no network
-scripts/           smoke test and traffic generator
-deploy/k8s.yaml    Deployment, Service, PodDisruptionBudget
-docs/              standards and goals, datasheet, decision records, chart
-.github/           CI workflow, Dependabot and pull request template
+tests/             168 tests, no network
+scripts/           smoke test, check of RESULTS.md and traffic generator
+deploy/k8s.yaml    Namespace, Deployment, Service, PodDisruptionBudget
+docs/              standards and goals, ML Test Score, API security, datasheet, decision records, chart
+.github/           CI and Scorecard workflows, Dependabot and pull request template
 .devcontainer/     development environment
 AGENTS.md          rules for coding agents
 CONTRIBUTING.md    set-up, workflow, releases and Definition of Done

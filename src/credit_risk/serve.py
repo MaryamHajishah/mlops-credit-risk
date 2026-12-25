@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from .explain import reasons
 from .monitor import MIN_ROWS, column_psi
-from .registry import LEGACY_THRESHOLD, load_pipeline, model_metadata
+from .registry import LEGACY_THRESHOLD, load_pipeline, model_metadata, model_run_id
 from .schema import CATEGORICAL, FEATURES, NUMERIC
 
 log = logging.getLogger("credit_risk.serve")
@@ -34,6 +34,7 @@ MODEL_URI = os.getenv("MODEL_URI", "models:/credit-risk-sgc@champion")
 REFRESH_SECONDS = float(os.getenv("MODEL_REFRESH_SECONDS", "60"))
 PREDICTION_LOG = os.getenv("PREDICTION_LOG")
 WINDOW = 1000  # latest scores used for the live drift gauge
+MAX_BODY = 16 * 1024  # bytes. A full request has about 700
 
 PREDICTIONS = Counter("credit_risk_predictions_total", "Predictions served", ["decision", "model_version"])
 LATENCY = Histogram("credit_risk_predict_seconds", "Time to score one applicant")
@@ -104,6 +105,7 @@ class Prediction(BaseModel):
 @dataclass(frozen=True)
 class LoadedModel:
     version: str
+    run_id: str | None
     pipeline: Any
     threshold: float
     features: list[str]
@@ -124,6 +126,7 @@ def load_model(uri: str, version: str) -> LoadedModel:
         raise ValueError(f"model v{version} is a pickle, which can run code when it is loaded")
     return LoadedModel(
         version=version,
+        run_id=model_run_id(uri),
         pipeline=load_pipeline(uri),
         threshold=meta.get("threshold", LEGACY_THRESHOLD),
         features=features,
@@ -191,7 +194,35 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="credit-risk", version="0.5.0", lifespan=lifespan)
+class BodyLimit:
+    """Refuse a request body over MAX_BODY with a 413. The bytes are counted as they arrive, because a
+    client can leave out the Content-Length header or lie in it."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        body, more = b"", True
+        while more:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return None
+            body, more = body + message.get("body", b""), message.get("more_body", False)
+            if len(body) > MAX_BODY:
+                refusal = JSONResponse({"detail": f"the request body is over {MAX_BODY} bytes"}, 413)
+                return await refusal(scope, receive, send)
+        whole = [{"type": "http.request", "body": body, "more_body": False}]
+
+        async def replay():
+            return whole.pop() if whole else await receive()
+
+        return await self.app(scope, replay, send)
+
+
+app = FastAPI(title="credit-risk", version="0.6.0", lifespan=lifespan)
+app.add_middleware(BodyLimit)
 
 
 @app.exception_handler(RequestValidationError)
@@ -254,9 +285,11 @@ def record(prediction: Prediction, features: dict, probability: float, model: Lo
         recent_scores.append(probability)
         window = list(recent_scores)
         if PREDICTION_LOG:
-            line = {"time": datetime.now(UTC).isoformat(), **prediction.model_dump(), "features": features}
+            line = {"time": datetime.now(UTC).isoformat(), **prediction.model_dump()}
+            line |= {"model_run_id": model.run_id, "features": features}
             try:
-                with open(PREDICTION_LOG, "a") as f:
+                # The answers are personal data, so only the owner may read a new log file.
+                with open(PREDICTION_LOG, "a", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
                     f.write(json.dumps(line) + "\n")
             except OSError:  # a full disk must not stop decisions, but it must be visible
                 LOG_ERRORS.inc()

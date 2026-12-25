@@ -42,6 +42,60 @@ def test_an_unseen_category_counts_as_drift():
     assert column_psi(reference, ["c"] * 200) > 1
 
 
+def test_whole_numbers_that_differ_in_the_last_digit_are_different_levels():
+    reference = build_reference(pd.DataFrame({"x": [1000001, 1000002] * 100}), np.linspace(0, 1, 200))["x"]
+    assert column_psi(reference, [1000001.0, 1000002.0] * 100) == pytest.approx(0)
+    assert column_psi(reference, [1000002] * 200) > 0.25
+
+
+def test_an_input_that_is_missing_from_the_log_is_an_error_and_not_stable():
+    X = synthetic_frame(400)[FEATURES]
+    reference = build_reference(X, np.linspace(0, 1, 400))
+    with pytest.raises(ValueError, match="no values for amount, duration"):
+        drift_report(reference, X.drop(columns=["duration", "amount"]), np.linspace(0, 1, 400))
+    extra = X.assign(note="x")  # an answer the model does not use is no problem
+    assert set(drift_report(reference, extra, np.linspace(0, 1, 400)).column) == {"score", *FEATURES}
+
+
+def write_log(path, runs) -> None:
+    """One made-up prediction per run id, all with version 1, as every fresh registry gives."""
+    X = synthetic_frame(len(runs), seed=2)[FEATURES].to_dict("records")
+    scores = np.linspace(0, 1, len(runs))
+    rows = zip(X, scores, runs, strict=True)
+    lines = [
+        {"model_version": "1", "model_run_id": run, "features": f, "default_probability": s}
+        for f, s, run in rows
+    ]
+    path.write_text("\n".join(map(json.dumps, lines)))
+
+
+@pytest.fixture
+def model(monkeypatch):
+    X = synthetic_frame(2000, seed=1)[FEATURES]
+    reference = build_reference(X, np.linspace(0, 1, 2000))
+    monkeypatch.setattr("credit_risk.registry.model_metadata", lambda _: {"reference": reference})
+    monkeypatch.setattr("credit_risk.registry.model_run_id", lambda _: "new")
+
+
+def test_predictions_are_only_compared_with_the_model_that_made_them(tmp_path, monkeypatch, capsys, model):
+    log = tmp_path / "predictions.jsonl"
+    monkeypatch.setattr(sys, "argv", ["monitor", str(log)])
+    write_log(log, ["new"] * 1000)
+    main()
+    assert "no drift" in capsys.readouterr().out
+    write_log(log, ["new"] * 500 + ["old"] * 500)  # a roll back, and the champion alias moved on
+    with pytest.raises(SystemExit, match="of run old, and .* is from run new"):
+        main()
+
+
+def test_two_models_with_the_same_version_number_are_not_mixed(tmp_path, monkeypatch, model):
+    log = tmp_path / "predictions.jsonl"
+    monkeypatch.setattr(sys, "argv", ["monitor", str(log)])
+    write_log(log, ["old"] * 900 + ["new"] * 100)
+    with pytest.raises(SystemExit, match="100 predictions logged"):
+        main()
+
+
 @pytest.mark.parametrize(("factor", "message"), [(1, None), (3, "drift: .*amount")])
 def test_command_fails_on_drift(tmp_path, monkeypatch, capsys, factor, message):
     X = synthetic_frame(2000, seed=1)[FEATURES]
