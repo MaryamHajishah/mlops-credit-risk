@@ -29,3 +29,6 @@ A record starts as proposed and becomes accepted when its decision is made. An a
 | [0023](0023-leave-access-control-to-a-gateway.md) | Leave authentication and rate limits to a gateway, and say so | accepted |
 | [0024](0024-warn-about-calibration-by-group.md) | Warn when the predicted risk of a group does not fit the observed risk | accepted |
 | [0025](0025-promise-stable-interfaces-from-1-0-0.md) | Say what version 1.0.0 promises, and what it does not | accepted |
+| [0026](0026-restore-the-champion-from-the-released-image.md) | Restore the champion in CI from the released image | accepted |
+| [0027](0027-say-what-a-review-is-assumed-to-cost.md) | Say what a review is assumed to cost, and when the model is not worth using | accepted |
+| [0028](0028-require-evidence-that-the-model-beats-no-model.md) | Require evidence that the model costs less than no model | accepted |
