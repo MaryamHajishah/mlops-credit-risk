@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from .explain import reasons
 from .monitor import MIN_ROWS, column_psi
-from .registry import LEGACY_THRESHOLD, load_pipeline, model_metadata
+from .registry import LEGACY_THRESHOLD, load_pipeline, model_metadata, model_run_id
 from .schema import CATEGORICAL, FEATURES, NUMERIC
 
 log = logging.getLogger("credit_risk.serve")
@@ -104,6 +104,7 @@ class Prediction(BaseModel):
 @dataclass(frozen=True)
 class LoadedModel:
     version: str
+    run_id: str | None
     pipeline: Any
     threshold: float
     features: list[str]
@@ -124,6 +125,7 @@ def load_model(uri: str, version: str) -> LoadedModel:
         raise ValueError(f"model v{version} is a pickle, which can run code when it is loaded")
     return LoadedModel(
         version=version,
+        run_id=model_run_id(uri),
         pipeline=load_pipeline(uri),
         threshold=meta.get("threshold", LEGACY_THRESHOLD),
         features=features,
@@ -254,7 +256,8 @@ def record(prediction: Prediction, features: dict, probability: float, model: Lo
         recent_scores.append(probability)
         window = list(recent_scores)
         if PREDICTION_LOG:
-            line = {"time": datetime.now(UTC).isoformat(), **prediction.model_dump(), "features": features}
+            line = {"time": datetime.now(UTC).isoformat(), **prediction.model_dump()}
+            line |= {"model_run_id": model.run_id, "features": features}
             try:
                 with open(PREDICTION_LOG, "a") as f:
                     f.write(json.dumps(line) + "\n")

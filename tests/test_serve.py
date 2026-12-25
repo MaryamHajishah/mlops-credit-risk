@@ -164,3 +164,4 @@ def test_metrics_and_prediction_log(api, workspace, tmp_path, monkeypatch):
     assert len(lines) == serve.MIN_ROWS
     record = json.loads(lines[0])
     assert record["features"]["duration"] == 72 and record["model_version"] == "1"
+    assert record["model_run_id"] == serve.model_run_id(f"models:/{NAME}@champion") is not None

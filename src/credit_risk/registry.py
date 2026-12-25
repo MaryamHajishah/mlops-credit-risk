@@ -40,6 +40,11 @@ def model_metadata(uri: str) -> dict:
     return Model.load(uri).metadata or {}
 
 
+def model_run_id(uri: str) -> str | None:
+    """The run that trained the model. A version number does not identify it: every registry starts at 1."""
+    return Model.load(uri).run_id
+
+
 def load_pipeline(uri: str):
     """Load a skops model with the allow-list above. mlflow.sklearn.load_model() would trust the list
     written inside the model file, so a tampered file could allow anything."""
