@@ -23,7 +23,14 @@ import pandas as pd
 from sklearn.metrics import roc_auc_score
 
 from .config import Config, load_config
-from .evaluate import attribute_ratio, fairness_audit, mean_cost_per_row, out_of_fold
+from .evaluate import (
+    attribute_ratio,
+    fairness_audit,
+    mark_candidate,
+    mark_penalty,
+    mean_cost_per_row,
+    out_of_fold,
+)
 from .schema import COLUMNS
 from .train import EXPERIMENT, fitter, load_split
 
@@ -53,18 +60,7 @@ def choose(costs: dict[str, np.ndarray], simplest_first: list[str]) -> pd.DataFr
     """One row per candidate, simplest first. The order of `costs` has no effect."""
     table = compare([costs[kind] for kind in simplest_first])
     table.insert(0, "candidate", simplest_first)
-    within = table["difference"] <= table["standard_error"]  # always true for the best itself
-    table["chosen"] = table.index == within.idxmax()  # the first, so the simplest
-    return table
-
-
-def choose_penalty(table: pd.DataFrame, target: float) -> pd.DataFrame:
-    """Mark the chosen row. The table lists the penalties in rising order."""
-    within = table[table["difference"] <= table["standard_error"]]
-    reached = within[within["ratio_if_good"] >= target]
-    # A ratio that cannot be judged counts as the lowest, so without any ratio the smallest penalty is taken.
-    chosen = reached.index[0] if len(reached) else within["ratio_if_good"].fillna(-1).idxmax()
-    return table.assign(chosen=table.index == chosen)
+    return mark_candidate(table)
 
 
 def penalties(cfg: Config, X: pd.DataFrame, y: pd.Series) -> pd.DataFrame:
@@ -77,7 +73,7 @@ def penalties(cfg: Config, X: pd.DataFrame, y: pd.Series) -> pd.DataFrame:
     table["roc_auc"] = [float(np.mean([roc_auc_score(y, one) for one in p.T])) for p in probas]
     table["ratio"] = [attribute_ratio(audit, attribute, "ratio") for audit in audits]
     table["ratio_if_good"] = [attribute_ratio(audit, attribute) for audit in audits]
-    return choose_penalty(table, cfg.fairness.target_ratio)
+    return mark_penalty(table, cfg.fairness.target_ratio)
 
 
 def records(table: pd.DataFrame) -> list[dict]:
@@ -85,9 +81,8 @@ def records(table: pd.DataFrame) -> list[dict]:
     return table.astype(object).where(table.notna(), None).to_dict("records")
 
 
-def run(params_path: str | Path = "params.yaml", out: str | Path = "dist/selection.json") -> dict:
-    cfg = load_config(params_path)
-    (X, _, y, _), _, sha, _ = load_split(cfg)
+def select(cfg: Config, X: pd.DataFrame, y: pd.Series):
+    """The whole choice on these rows: the type, its penalty, and the two tables behind them."""
     probas = {kind: unseen_proba(cfg, kind, X, y) for kind in cfg.selection.candidates}
     costs = {kind: mean_cost_per_row(y, p, cfg.costs.threshold, cfg.costs) for kind, p in probas.items()}
     candidates = choose(costs, cfg.selection.candidates)
@@ -95,6 +90,13 @@ def run(params_path: str | Path = "params.yaml", out: str | Path = "dist/selecti
     if chosen == "logistic_regression":
         search = penalties(cfg, X, y)
         penalty = float(search.loc[search["chosen"], "penalty"].item())
+    return chosen, penalty, candidates, search
+
+
+def run(params_path: str | Path = "params.yaml", out: str | Path = "dist/selection.json") -> dict:
+    cfg = load_config(params_path)
+    (X, _, y, _), _, sha, _ = load_split(cfg)
+    chosen, penalty, candidates, search = select(cfg, X, y)
     result = {
         "chosen": chosen,
         "penalty": penalty,  # None: no fairer version was searched

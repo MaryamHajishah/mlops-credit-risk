@@ -1,0 +1,19 @@
+{
+  "duration": 12,
+  "amount": 1500,
+  "status": "< 0 DM",
+  "credit_history": "all credits at this bank paid back duly",
+  "purpose": "furniture/equipment",
+  "savings": "100 <= x < 500 DM",
+  "employment_duration": ">= 7 yrs",
+  "installment_rate": "25 <= x < 35",
+  "other_debtors": "none",
+  "present_residence": ">= 7 yrs",
+  "property": "car or other",
+  "other_installment_plans": "none",
+  "housing": "rent",
+  "number_credits": "2-3",
+  "job": "skilled employee/official",
+  "people_liable": "0 to 2",
+  "telephone": "yes (under customer name)"
+}

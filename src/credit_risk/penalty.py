@@ -15,6 +15,8 @@ from scipy.special import expit
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 
+METHOD, MAX_ITER = "L-BFGS-B", 5000
+
 
 def coefficients(X: np.ndarray, y, young, penalty: float, C: float = 1.0) -> tuple[np.ndarray, float]:
     """(coefficients, intercept) that minimise the loss above. `young` marks the applicants under 26."""
@@ -34,7 +36,7 @@ def coefficients(X: np.ndarray, y, young, penalty: float, C: float = 1.0) -> tup
 
     start = np.zeros(X.shape[1] + 1)
     found = minimize(
-        loss, start, jac=True, method="L-BFGS-B", options={"maxiter": 5000, "ftol": 1e-14, "gtol": 1e-8}
+        loss, start, jac=True, method=METHOD, options={"maxiter": MAX_ITER, "ftol": 1e-14, "gtol": 1e-8}
     )
     if not found.success:
         raise RuntimeError(f"the penalised fit did not converge: {found.message}")

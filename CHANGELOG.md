@@ -6,6 +6,56 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-25
+
+An outside review found that a refused model could appear in the report about the released one, and that several checks accepted broken input. This version corrects both. The released model does not change. A version 1.1.1 was prepared and never released: its changes are part of this one.
+
+### Upgrading from 1.x
+
+- `/predict` refuses `true`, numbers sent as text and durations that are not whole months.
+- `default_probability` and `threshold` are not rounded any more. The response has the new fields `model_run_id` and `unsupported_answers`, and an applicant with an unsupported answer gets `review` whatever the score ([record 0031](docs/decisions/0031-refuse-or-refer-what-the-model-cannot-judge.md)).
+- `make train` no longer registers or promotes a model. Use `make pipeline`, or `python -m credit_risk.train --promote` ([record 0029](docs/decisions/0029-describe-a-release-from-the-exported-file.md)).
+- `deploy/k8s.yaml` is now a template for `scripts/deploy.py` and cannot be applied by itself.
+- `python -m credit_risk.monitor` ends with 0 to 4 instead of 0 or 1 ([runbook](docs/runbook.md#check-for-drift)).
+
+### Added
+
+- `make demo`: a weaker model is refused on made-up data, and export, manifest, audit and live API have to name the same winner.
+- `dist/manifest.json`, the release manifest: incumbent, challenger, winner and outcome, with runs, file hashes, exact thresholds and held-out decisions. The recipe and its out-of-fold figures are stored inside each new model.
+- The tests of the outside review, as [test_release_contracts.py](tests/test_release_contracts.py), and tests of each outcome of a release, the scripts and the deployment.
+- CI deploys one image, replaces it and goes back, and checks the image and the model of every replica.
+- The results have both outcomes for each group, the whole selection in outer folds, and a comparison with the same number of reviews.
+- A [runbook](docs/runbook.md) for releases, roll back and drift.
+
+### Changed
+
+- The audit, the summary in CI and the check of RESULTS.md describe the released model from its exported file. Figures of a challenger are named as such.
+- The drift report looks at the latest 400 predictions of the latest roll-out. It tells no drift, watch, act, too few and error apart.
+- An export is complete and checked before it replaces the earlier one. Name and alias come from `params.yaml` in every command.
+- The check of RESULTS.md defines headers and precision itself, and can write the tables.
+- The README has 512 words. It had 3,688 in version 1.1.0. Each fact has one home, and longer tables are at the tag `v1.1.0`.
+- The figure behind the cost gates is called the share of resamples, not a confidence ([record 0030](docs/decisions/0030-say-what-the-evidence-for-a-saving-is.md) supersedes 0028). No gate or limit changes.
+- NumPy and SciPy are declared as dependencies. No version changes.
+- The metric `pr_auc` in MLflow is now `average_precision`, which is what it always was.
+- The ML Test Score is 2.0, and goal G7 is not met: Model 6 counted a check that covers too little.
+
+### Removed
+
+- The results on earlier data. They are at the tag `v1.0.0`.
+- The suppression of all warnings in the commands and the tests.
+
+### Fixed
+
+- A gate passed when a figure was not a number.
+- A score below 0 or above 1 led to a decision.
+- A failed export deleted the earlier one.
+- A selection file could name a penalty that was never compared.
+- A chosen gradient boosting stopped the audit and the check of the results.
+- `scripts/smoke.py` passed a response without a decision, and `scripts/traffic.py` passed when every request had failed.
+- `make kind` could leave the old pods in place.
+- The documents said that equal opportunity and calibration cannot both hold, that the break-even of 0.54 holds in general, and that a lucky model is refused.
+- SECURITY.md and the Dependabot settings said that alerts and security updates are switched off. Both are on.
+
 ## [1.1.0] - 2026-12-25
 
 CI now compares a new model with the one that is really released, and the documents say when the model is not worth using. The released model does not change.

@@ -13,9 +13,11 @@ from credit_risk.evaluate import (
     metrics,
     paired_bootstrap,
     saving_over_no_model,
+    share,
     trivial_cost,
 )
 from credit_risk.schema import CATEGORICAL
+from credit_risk.scores import InvalidScore, positive_scores
 
 COSTS = Costs(false_approve=5, false_review=1)
 GATES = Gates(min_roc_auc=0.70, min_brier_skill=0.10)
@@ -62,6 +64,58 @@ def test_gates():
     assert "no-model" in failed_gates(GOOD | {"cost": 0.7}, GATES)[0]
 
 
+BROKEN = {"nan": np.nan, "above its range": np.inf, "below its range": -np.inf, "missing": None}
+
+
+@pytest.mark.parametrize("figure", GOOD)
+@pytest.mark.parametrize("fault", BROKEN)
+def test_a_broken_figure_never_passes_a_gate(figure, fault):
+    m = GOOD | {figure: BROKEN[fault]}
+    if fault == "missing":
+        del m[figure]
+    (failure,) = failed_gates(m, GATES)
+    assert failure.startswith(figure) and "not a usable number" in failure
+
+
+def test_the_comparison_of_two_models_needs_finite_costs():
+    for broken in ([1.0, np.nan], [1.0, np.inf], [], [[1.0], [2.0]]):
+        with pytest.raises(ValueError, match="finite numbers"):
+            paired_bootstrap(broken, np.zeros_like(broken))
+
+
+def test_a_share_is_1_only_if_every_resample_counted():
+    assert [share(v) for v in (1, 0.9999, 0.995, 0.994, 0)] == ["1.00", ">0.99", ">0.99", "0.99", "0.00"]
+
+
+class Fixed:
+    """A model with the given scores for class 1."""
+
+    def __init__(self, scores, columns=2, rest=None):
+        self.scores, self.columns, self.rest = np.asarray(scores, float), columns, rest
+
+    def predict_proba(self, X):
+        rest = 1 - self.scores if self.rest is None else self.rest
+        return np.column_stack([rest, self.scores])[:, -self.columns :]
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        Fixed([0.2, np.nan]),
+        Fixed([0.2, np.inf]),
+        Fixed([0.2, 1.7], rest=[0.8, -0.7]),  # adds up to 1 and is no probability
+        Fixed([0.2, -0.1], rest=[0.8, 1.1]),
+        Fixed([0.2, 0.2], rest=[0.8, 0.2]),  # does not add up
+        Fixed([0.2, 0.2], columns=1),
+        Fixed([0.2]),  # one answer for two applicants
+    ],
+)
+def test_only_a_probability_is_a_score(model):
+    with pytest.raises(InvalidScore):
+        positive_scores(model, pd.DataFrame({"x": [1, 2]}))
+    assert positive_scores(Fixed([0, 1]), pd.DataFrame({"x": [1, 2]})).tolist() == [0, 1]
+
+
 def made_up_saving(caught: int) -> tuple[float, float]:
     """(saving, confidence) of a made-up model on 200 applicants, 60 of them bad. It reviews the first
     `caught` of the bad ones and 35 good ones, and approves the others."""
@@ -81,14 +135,14 @@ def test_a_model_that_costs_more_than_no_model_fails():
     saving, confidence = made_up_saving(caught=30)  # costs 0.925
     assert saving == pytest.approx(-0.225) and confidence < 0.10
     (failure,) = failed_gates(GOOD | {"saving_confidence": confidence}, GATES)
-    assert "saving over the no-model policy on the training rows" in failure
+    assert f"only {confidence:.2f} of the resamples of the training rows save over the no-model" in failure
 
 
 def test_a_model_that_is_only_luckily_cheaper_fails():
     saving, confidence = made_up_saving(caught=40)  # costs 0.675: lower, but that proves little
     assert saving == pytest.approx(0.025) and 0.5 < confidence < 0.9
     (failure,) = failed_gates(GOOD | {"cost": 0.675, "saving_confidence": confidence}, GATES)
-    assert f"confidence {confidence:.2f}" in failure and "below 0.90" in failure
+    assert f"only {confidence:.2f} of the resamples" in failure and "0.90 are needed" in failure
 
 
 def test_reviewing_everyone_saves_nothing():
@@ -125,6 +179,8 @@ def test_fairness_audit():
     assert age["approval_rate"].tolist() == [0.6, 1] and age["ratio"].tolist() == [0.6, 1]
     assert age["approval_rate_if_good"].tolist() == [0.75, 1]
     assert age["ratio_if_good"].tolist() == [0.75, 1]
+    assert age["n_bad"].tolist() == [20, 0]  # who is approved and does not repay is counted too
+    assert age["approval_rate_if_bad"].iloc[0] == 0 and np.isnan(age["approval_rate_if_bad"].iloc[1])
     assert age["predicted_risk"].tolist() == pytest.approx([0.42, 0.1])  # 40 at 0.9 and 60 at 0.1
 
 

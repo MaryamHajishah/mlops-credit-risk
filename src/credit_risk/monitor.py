@@ -2,11 +2,17 @@
 
 PSI compares how values are spread over bins now with how they were spread in training.
 Usual reading: below 0.10 stable, 0.10 to 0.25 watch, above 0.25 act.
+
+The command looks at the latest predictions of the latest roll-out only. Old ones would dilute a shift, and
+those of an earlier roll-out belong to another time, even if the same model came back.
+
+Exit codes: 0 no drift, 1 act, 2 error, 3 watch, 4 too few predictions to say anything.
 """
 
 import argparse
 import json
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +20,8 @@ import pandas as pd
 
 WATCH, ACT = 0.10, 0.25
 MIN_ROWS = 200  # with fewer rows PSI is mostly sampling noise
+WINDOW = 400  # latest predictions that are looked at. More of them would hide a recent shift for longer
+STABLE, ACTED, ERROR, WATCHED, TOO_FEW = range(5)  # exit codes
 
 
 def _label(value) -> str:
@@ -73,39 +81,100 @@ def drift_report(reference: dict, X: pd.DataFrame, scores) -> pd.DataFrame:
     return report.reset_index(drop=True)
 
 
-def _source(record: dict) -> tuple[str | None, str | None]:
-    return record.get("model_version"), record.get("model_run_id")
+def read_log(path: str | Path) -> list[dict]:
+    records = []
+    for number, line in enumerate(Path(path).read_text().splitlines(), start=1):
+        if line.strip():
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"line {number} of {path} is not complete JSON: {exc}") from exc
+    return records
+
+
+def latest_rollout(records: list[dict]) -> list[dict]:
+    """The predictions of the model that was loaded last, since it was loaded.
+
+    Roll-outs are ordered by the time the model was loaded and not by the lines of the file, because a
+    request can be logged after the model that answered it was replaced. Going back in time, every earlier
+    load of the same run counts too, which is a restart, until another run was in service. In A, B, A only
+    the last A is left. Lines written before version 2.0.0 have no load time: there, a change of the model
+    from one line to the next counts as a roll-out."""
+    keyed, order = [], -1
+    for i, r in enumerate(records):
+        run = r.get("model_version"), r.get("model_run_id")
+        if i == 0 or run != keyed[-1][1]:
+            order += 1
+        keyed.append((r.get("model_loaded_at") or f"{order:09d}", run))
+    loads = sorted(set(keyed), reverse=True)
+    current = set()
+    for load in loads:
+        if load[1] != loads[0][1]:
+            break
+        current.add(load)
+    return [r for r, key in zip(records, keyed, strict=True) if key in current]
+
+
+def window(records: list[dict], last: int, hours: float | None = None) -> list[dict]:
+    """At most the `last` predictions, and only those of the last `hours` before the newest one."""
+    records = sorted(records, key=lambda r: r.get("time", ""))
+    if hours is not None and records:
+        since = datetime.fromisoformat(records[-1]["time"]) - timedelta(hours=hours)
+        records = [r for r in records if datetime.fromisoformat(r["time"]) >= since]
+    return records[-last:]
+
+
+def check(log: str | Path, uri: str, last: int = WINDOW, hours: float | None = None) -> int:
+    """Print the report and return the exit code."""
+    from .registry import model_metadata, model_run_id
+
+    records = latest_rollout(read_log(log))
+    recent = window(records, last, hours)
+    if len(recent) < MIN_ROWS:
+        print(
+            f"too few predictions: {len(recent)} in the window of the latest roll-out, and {MIN_ROWS} "
+            "are needed. This says nothing about drift"
+        )
+        return TOO_FEW
+    made_by, run_id = recent[-1].get("model_run_id"), model_run_id(uri)
+    if made_by and made_by != run_id:
+        raise ValueError(
+            f"the latest predictions are from model v{recent[-1].get('model_version')} of run {made_by}, "
+            f"and {uri} is from run {run_id}. Pass the model that made them with --model-uri"
+        )
+    X = pd.DataFrame([r["features"] for r in recent])
+    scores = [r["default_probability"] for r in recent]
+    report = drift_report(model_metadata(uri)["reference"], X, scores)
+    when = f", {recent[0]['time']} to {recent[-1]['time']}" if "time" in recent[0] else ""
+    print(f"{len(recent)} of {len(records)} predictions of the latest roll-out, run {made_by}{when}")
+    print(report.round(3).to_string(index=False))
+    for status, code, advice in (
+        ("act", ACTED, "Check the source data, then retrain"),
+        ("watch", WATCHED, "A small shift: look again with more predictions"),
+    ):
+        if len(found := report[report.status == status]):
+            print(f"{status}: {', '.join(found.column)}. {advice}")
+            return code
+    print("no drift")
+    return STABLE
 
 
 def main() -> None:
-    from .registry import model_metadata, model_run_id
+    from .registry import champion_uri
 
-    parser = argparse.ArgumentParser(description="Compare logged predictions with the training data.")
+    parser = argparse.ArgumentParser(description="Compare the latest predictions with the training data.")
     parser.add_argument("log", help="JSON lines file written by the API (PREDICTION_LOG)")
-    parser.add_argument("--model-uri", default="models:/credit-risk-sgc@champion")
+    parser.add_argument("--params", default="params.yaml", help="names the champion to compare with")
+    parser.add_argument("--model-uri", help="compare with this model instead")
+    parser.add_argument("--last", type=int, default=WINDOW, help=f"predictions to look at (default {WINDOW})")
+    parser.add_argument("--hours", type=float, help="and only those of the last hours")
     args = parser.parse_args()
-
-    records = [json.loads(line) for line in Path(args.log).read_text().splitlines() if line]
-    # Models score differently, so only the predictions of the latest one are compared, and only with its own
-    # reference. A log written before version 0.6.0 has no run id and is split by version alone.
-    latest = _source(records[-1]) if records else None
-    records = [r for r in records if _source(r) == latest]
-    if len(records) < MIN_ROWS:
-        sys.exit(f"{len(records)} predictions logged, at least {MIN_ROWS} are needed")
-    run_id = model_run_id(args.model_uri) if latest[1] else None
-    if latest[1] != run_id:
-        sys.exit(
-            f"the latest predictions are from model version {latest[0]} of run {latest[1]}, and "
-            f"{args.model_uri} is from run {run_id}. Pass the model that made them with --model-uri."
-        )
-    X = pd.DataFrame([r["features"] for r in records])
-    scores = [r["default_probability"] for r in records]
-    report = drift_report(model_metadata(args.model_uri)["reference"], X, scores)
-    print(report.round(3).to_string(index=False))
-    drifted = report[report.status == "act"]
-    if len(drifted):
-        sys.exit(f"drift: {', '.join(drifted.column)}. Check the source data, then retrain.")
-    print("no drift")
+    try:
+        code = check(args.log, args.model_uri or champion_uri(args.params), args.last, args.hours)
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        code = ERROR
+    sys.exit(code)
 
 
 if __name__ == "__main__":

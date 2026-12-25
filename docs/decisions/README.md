@@ -1,6 +1,16 @@
 # Decision records
 
-A record starts as proposed and becomes accepted when its decision is made. An accepted record is not rewritten: a new record supersedes it, and the old one is marked superseded. A dated line at the end can say that a gap it describes was closed later.
+Read these five first:
+
+1. [0003](0003-promote-on-cost-with-a-paired-bootstrap.md): a new model must be shown to be cheaper.
+2. [0026](0026-restore-the-champion-from-the-released-image.md): it is compared with the model that is really released.
+3. [0029](0029-describe-a-release-from-the-exported-file.md): a release is described from the exported file, never from the last run.
+4. [0019](0019-choose-the-candidate-by-cross-validation.md): the held-out rows never choose the model.
+5. [0021](0021-train-for-equal-opportunity-by-age.md): fairness by age is trained for, and the gap is published.
+
+## All records
+
+A record starts as proposed and becomes accepted when its decision is made. An accepted record is not rewritten: a new record supersedes it, and the old one is marked superseded. A dated line at the end can say that a gap was closed later, or that a claim was wrong.
 
 | Number | Title | Status |
 |---|---|---|
@@ -31,4 +41,7 @@ A record starts as proposed and becomes accepted when its decision is made. An a
 | [0025](0025-promise-stable-interfaces-from-1-0-0.md) | Say what version 1.0.0 promises, and what it does not | accepted |
 | [0026](0026-restore-the-champion-from-the-released-image.md) | Restore the champion in CI from the released image | accepted |
 | [0027](0027-say-what-a-review-is-assumed-to-cost.md) | Say what a review is assumed to cost, and when the model is not worth using | accepted |
-| [0028](0028-require-evidence-that-the-model-beats-no-model.md) | Require evidence that the model costs less than no model | accepted |
+| [0028](0028-require-evidence-that-the-model-beats-no-model.md) | Require evidence that the model costs less than no model | superseded by [0030](0030-say-what-the-evidence-for-a-saving-is.md) |
+| [0029](0029-describe-a-release-from-the-exported-file.md) | Describe a release from the exported file, and separate experiments from releases | accepted |
+| [0030](0030-say-what-the-evidence-for-a-saving-is.md) | Say what the evidence for a saving is, and what it is not | accepted |
+| [0031](0031-refuse-or-refer-what-the-model-cannot-judge.md) | Refuse what is not a measurement, and send to review what the model never saw | accepted |

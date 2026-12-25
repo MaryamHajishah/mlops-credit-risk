@@ -1,14 +1,16 @@
 [project]
 name = "credit-risk"
-version = "1.1.0"
+version = "2.0.0"
 description = "Credit-risk model with cost-based gates, champion/challenger promotion, serving and drift monitoring"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [ # what the API needs, and all that goes into the image
     "fastapi>=0.168.1",
     "mlflow-skinny>=3.18.2,<4",
+    "numpy>=2.0",
     "pandas>=2.2,<3",
     "prometheus-client>=0.27.0",
+    "pyyaml>=6.0.5",
     "scikit-learn>=1.7,<1.8", # a saved model is only safe to load with the minor version that wrote it
     "skops>=0.11", # model format that only loads the types we allow, unlike pickle
     "uvicorn>=0.58.0",
@@ -19,7 +21,7 @@ train = [
     "matplotlib>=3.9",
     "mlflow>=3.1,<4",
     "pandera[pandas]>=0.36.0",
-    "pyyaml>=6.0.5",
+    "scipy>=1.14", # the optimiser of penalty.py
 ]
 
 [dependency-groups]
@@ -34,7 +36,8 @@ packages = ["src/credit_risk"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning", "ignore:Using `httpx`"]
+# Two messages of dependencies about their own code. Every other warning is shown.
+filterwarnings = ["ignore:Using `httpx` with", "ignore:The ``noload`` loader strategy"]
 
 [tool.ruff]
 line-length = 110

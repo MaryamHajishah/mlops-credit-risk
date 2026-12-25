@@ -9,15 +9,17 @@ from dataclasses import replace
 
 import mlflow
 import numpy as np
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from mlflow.exceptions import MlflowException
 
+import credit_risk.registry as registry
 import credit_risk.serve as serve
 from conftest import ROOT
+from conftest import release as run
 from credit_risk.export import export
 from credit_risk.schema import PROTECTED
-from credit_risk.train import run
 
 NAME = "credit-risk-sgc"
 RISKY = serve.EXAMPLE | {"duration": 72, "status": "< 0 DM"}
@@ -37,7 +39,7 @@ def test_predict(api, workspace):
     risky, safe = (api.post("/predict", json=body).json() for body in (RISKY, SAFE))
     assert risky["default_probability"] > 0.8 and risky["decision"] == "review"
     assert safe["default_probability"] < 0.1 and safe["decision"] == "approve"
-    assert risky["model_version"] == "1" and risky["threshold"] == pytest.approx(1 / 6, abs=1e-4)
+    assert risky["model_version"] == "1" and risky["threshold"] == 1 / 6
     assert risky["request_id"] != safe["request_id"]
 
 
@@ -55,9 +57,9 @@ def test_each_decision_comes_with_its_reasons(api, workspace):
 
 def test_a_model_without_the_stored_distributions_still_serves(api, workspace, monkeypatch):
     run(workspace)
-    meta = serve.model_metadata(f"models:/{NAME}/1")
+    meta = registry.model_metadata(f"models:/{NAME}/1")
     assert meta.pop("distributions")
-    monkeypatch.setattr(serve, "model_metadata", lambda _: meta)
+    monkeypatch.setattr(registry, "model_metadata", lambda _: meta)
     body = api.post("/predict", json=RISKY).json()
     assert body["decision"] == "review" and body["reasons"] == []
 
@@ -82,10 +84,19 @@ def test_the_decision_uses_the_threshold_stored_with_the_model(api, workspace, e
         {"age": 30},  # protected attribute, not accepted
         {"personal_status_sex": "female: non-single or male: single"},
         {"housing": None},
+        {"duration": True},  # Python would read it as 1
+        {"amount": True},
+        {"amount": "1500"},
+        {"duration": 12.5},  # a loan runs for whole months
     ],
 )
 def test_invalid_input_is_rejected(api, change):
     assert api.post("/predict", json=serve.EXAMPLE | change).status_code == 422
+
+
+def test_whole_months_and_any_amount_are_accepted():
+    accepted = serve.Applicant(**serve.EXAMPLE | {"duration": 12.0, "amount": 1500.5}).model_dump()
+    assert accepted["duration"] == 12 and accepted["amount"] == 1500.5
 
 
 def test_the_error_names_the_field_but_does_not_echo_the_value(api):
@@ -176,13 +187,14 @@ def test_the_current_model_keeps_serving_when_the_registry_is_down(api, workspac
 
 def test_a_model_that_needs_protected_attributes_is_not_served(api, workspace, monkeypatch):
     run(workspace)
-    monkeypatch.setattr(serve, "model_metadata", lambda _: {"features": ["duration", "age"]})
+    meta = {"features": ["duration", "age"], "threshold": 0.5}
+    monkeypatch.setattr(registry, "model_metadata", lambda _: meta)
     assert api.get("/ready").status_code == 503
 
 
 def test_a_pickled_model_is_not_served(api, workspace, monkeypatch):
     run(workspace)
-    monkeypatch.setattr(serve, "flavor", lambda _: {"serialization_format": "cloudpickle"})
+    monkeypatch.setattr(registry, "model_format", lambda _: "cloudpickle")
     assert api.get("/ready").status_code == 503
 
 
@@ -216,7 +228,11 @@ def test_metrics_and_prediction_log(api, workspace, tmp_path, monkeypatch):
     assert len(lines) == serve.MIN_ROWS
     record = json.loads(lines[0])
     assert record["features"]["duration"] == 72 and record["model_version"] == "1"
-    assert record["model_run_id"] == serve.model_run_id(f"models:/{NAME}@champion") is not None
+    model = serve.store.get()  # the line alone gives the same score and the same action again
+    (again,) = model.decide(pd.DataFrame([record["features"]])).itertuples()
+    assert (again.score, again.review) == (record["default_probability"], record["decision"] == "review")
+    assert record["threshold"] == model.threshold and record["model_loaded_at"] == model.loaded_at
+    assert record["model_run_id"] == registry.model_run_id(f"models:/{NAME}@champion") is not None
 
 
 def test_only_the_owner_can_read_a_new_prediction_log(api, workspace, tmp_path, monkeypatch):
@@ -260,23 +276,23 @@ def test_a_score_that_is_not_finite_gives_no_decision(api, workspace, tmp_path, 
     assert metric(api, "credit_risk_invalid_scores_total") == invalid + 1
     assert [metric(api, name) for name in kept_out] == before  # above all, no approval
     assert not serve.recent_scores and not path.exists()
-    assert "model v1 gave a score that is not a finite number" in caplog.text
+    assert "model v1: a score is not a finite number, so there is no decision" in caplog.text
     assert not [answer for answer in SAFE.values() if isinstance(answer, str) and answer in caplog.text]
 
 
 @pytest.fixture
 def nan_model(monkeypatch):
     """nan_model("2") puts nan into the coefficients of the saved version 2 when it is loaded."""
-    load = serve.load_pipeline
+    opened = serve.open_model
 
     def _nan_model(version: str) -> None:
-        def broken(uri):
-            pipeline = load(uri)
-            if uri.endswith(f"/{version}"):
-                pipeline["model"].coef_[:] = np.nan
-            return pipeline
+        def broken(uri, loaded):
+            model = opened(uri, loaded)
+            if loaded == version:
+                model.pipeline["model"].coef_[:] = np.nan
+            return model
 
-        monkeypatch.setattr(serve, "load_pipeline", broken)
+        monkeypatch.setattr(serve, "open_model", broken)
 
     return _nan_model
 
@@ -299,7 +315,7 @@ def test_a_first_model_without_a_valid_score_is_not_ready(api, workspace, nan_mo
     assert api.post("/predict", json=SAFE).status_code == 503
 
 
-def test_the_roll_back_command_of_the_readme(api, workspace, edit):
+def test_the_roll_back_command_of_the_runbook(api, workspace, edit):
     """Version 2 replaces version 1, then the command itself runs in a shell, next to the running API."""
     edit("features.exclude", [*PROTECTED, "status"])
     edit("gates.min_brier_skill", 0.0)
@@ -308,8 +324,8 @@ def test_the_roll_back_command_of_the_readme(api, workspace, edit):
     assert run(workspace)["promoted"]
     assert api.post("/predict", json=SAFE).json()["model_version"] == "2"
 
-    readme = (ROOT / "README.md").read_text()
-    (command,) = re.findall(r"^MLFLOW_TRACKING_URI=.*set_registered_model_alias.*$", readme, re.M)
+    runbook = (ROOT / "docs" / "runbook.md").read_text()
+    (command,) = re.findall(r"^MLFLOW_TRACKING_URI=.*set_registered_model_alias.*$", runbook, re.M)
     assert command.count("uv run python") == 1  # uv would build an environment, so this Python is used
     subprocess.run(command.replace("uv run python", sys.executable), shell=True, check=True, timeout=60)
     assert api.get("/ready").json()["model_version"] == "1"

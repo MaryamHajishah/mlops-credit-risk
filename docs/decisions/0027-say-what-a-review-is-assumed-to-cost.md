@@ -45,3 +45,5 @@ The same audit asks how much each answer adds. Leaving out any one of the 17 cha
 ### Confirmation
 
 [test_audit.py](../../tests/test_audit.py) checks the cost, the break-even and the correction on made-up decisions, and runs the audit from start to end.
+
+Added on 2026-12-25: the break-even of 0.54 holds only for the frozen threshold of 1/6. If a review costs 0.50 for everyone, the threshold that fits those costs is 0.10. The same out-of-fold predictions then cost 0.472, against 0.516 at 1/6 and 0.500 for reviewing everyone.

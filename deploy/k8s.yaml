@@ -1,4 +1,4 @@
-# The API on Kubernetes. Tested on kind (see `make kind`).
+# The API on Kubernetes, as a template for scripts/deploy.py. Tested on kind (see `make kind`).
 # The namespace refuses every pod that breaks the Restricted profile of the Pod Security Standards. The version
 # is pinned, so a cluster update cannot change the rules unnoticed: raise it with the kind node in CI.
 apiVersion: v1
@@ -35,7 +35,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: api
-          image: credit-risk-api:local
+          image: IMAGE_REFERENCE # scripts/deploy.py puts a tag here that is made from the ID of the image
           imagePullPolicy: IfNotPresent
           ports:
             - {name: http, containerPort: 8000}

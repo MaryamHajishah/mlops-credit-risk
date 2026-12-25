@@ -1,12 +1,25 @@
 import json
 import sys
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 
-from conftest import synthetic_frame
-from credit_risk.monitor import build_reference, column_psi, drift_report, main, psi
+from conftest import ROOT, synthetic_frame
+from credit_risk.monitor import (
+    ACTED,
+    ERROR,
+    STABLE,
+    TOO_FEW,
+    WATCHED,
+    build_reference,
+    column_psi,
+    drift_report,
+    main,
+    psi,
+)
 from credit_risk.schema import FEATURES
 
 
@@ -57,67 +70,128 @@ def test_an_input_that_is_missing_from_the_log_is_an_error_and_not_stable():
     assert set(drift_report(reference, extra, np.linspace(0, 1, 400)).column) == {"score", *FEATURES}
 
 
-def write_log(path, runs) -> None:
-    """One made-up prediction per run id, all with version 1, as every fresh registry gives."""
-    X = synthetic_frame(len(runs), seed=2)[FEATURES].to_dict("records")
-    scores = np.linspace(0, 1, len(runs))
-    rows = zip(X, scores, runs, strict=True)
-    lines = [
-        {"model_version": "1", "model_run_id": run, "features": f, "default_probability": s}
-        for f, s, run in rows
-    ]
-    path.write_text("\n".join(map(json.dumps, lines)))
+def lines(runs, start=0, loaded=None, factor=1) -> list[dict]:
+    """One made-up prediction per run id and minute, all with version 1, as every fresh registry gives."""
+    frame = synthetic_frame(len(runs), seed=2)[FEATURES].assign(amount=lambda d: d.amount * factor)
+    scores = np.random.default_rng(3).permutation(np.linspace(0, 1, len(runs)))
+    began = datetime(2026, 1, 1, tzinfo=UTC)
+    made = []
+    for i, (run, answers, score) in enumerate(zip(runs, frame.to_dict("records"), scores, strict=True)):
+        time = (began + timedelta(minutes=start + i)).isoformat()
+        made.append({"time": time, "model_version": "1", "model_run_id": run, "features": answers})
+        made[-1] |= {"default_probability": score}
+        if loaded is not None:
+            made[-1]["model_loaded_at"] = (began + timedelta(minutes=loaded)).isoformat()
+    return made
 
 
 @pytest.fixture
-def model(monkeypatch):
+def monitor(tmp_path, monkeypatch):
+    """monitor(records, "--hours", "1") runs the command with the model of run "new": its exit code."""
     X = synthetic_frame(2000, seed=1)[FEATURES]
     reference = build_reference(X, np.linspace(0, 1, 2000))
     monkeypatch.setattr("credit_risk.registry.model_metadata", lambda _: {"reference": reference})
     monkeypatch.setattr("credit_risk.registry.model_run_id", lambda _: "new")
-
-
-def test_predictions_are_only_compared_with_the_model_that_made_them(tmp_path, monkeypatch, capsys, model):
     log = tmp_path / "predictions.jsonl"
-    monkeypatch.setattr(sys, "argv", ["monitor", str(log)])
-    write_log(log, ["new"] * 1000)
-    main()
-    assert "no drift" in capsys.readouterr().out
-    write_log(log, ["new"] * 500 + ["old"] * 500)  # a roll back, and the champion alias moved on
-    with pytest.raises(SystemExit, match="of run old, and .* is from run new"):
-        main()
 
-
-def test_two_models_with_the_same_version_number_are_not_mixed(tmp_path, monkeypatch, model):
-    log = tmp_path / "predictions.jsonl"
-    monkeypatch.setattr(sys, "argv", ["monitor", str(log)])
-    write_log(log, ["old"] * 900 + ["new"] * 100)
-    with pytest.raises(SystemExit, match="100 predictions logged"):
-        main()
-
-
-@pytest.mark.parametrize(("factor", "message"), [(1, None), (3, "drift: .*amount")])
-def test_command_fails_on_drift(tmp_path, monkeypatch, capsys, factor, message):
-    X = synthetic_frame(2000, seed=1)[FEATURES]
-    reference = build_reference(X, np.linspace(0, 1, 2000))
-    monkeypatch.setattr("credit_risk.registry.model_metadata", lambda _: {"reference": reference})
-    now = synthetic_frame(1000, seed=2)[FEATURES].assign(amount=lambda d: d.amount * factor)
-    log = tmp_path / "predictions.jsonl"
-    scores = np.linspace(0, 1, 1000)
-    rows = zip(now.to_dict("records"), scores, strict=True)
-    log.write_text("\n".join(json.dumps({"features": f, "default_probability": s}) for f, s in rows))
-    monkeypatch.setattr(sys, "argv", ["monitor", str(log)])
-    if message:
-        with pytest.raises(SystemExit, match=message):
+    def _monitor(records, *arguments) -> int:
+        log.write_text("\n".join(map(json.dumps, records)))
+        monkeypatch.setattr(sys, "argv", ["monitor", str(log), "--model-uri", "models:/m/1", *arguments])
+        with pytest.raises(SystemExit) as stopped:
             main()
-    else:
-        main()
-        assert "no drift" in capsys.readouterr().out
+        return stopped.value.code
+
+    return _monitor
 
 
-def test_command_refuses_a_small_sample(tmp_path, monkeypatch):
-    log = tmp_path / "predictions.jsonl"
-    log.write_text(json.dumps({"features": {}, "default_probability": 0.1}))
-    monkeypatch.setattr(sys, "argv", ["monitor", str(log)])
-    with pytest.raises(SystemExit, match="at least 200"):
+def test_predictions_are_only_compared_with_the_model_that_made_them(capsys, monitor):
+    assert monitor(lines(["new"] * 1000)) == STABLE
+    assert "no drift" in capsys.readouterr().out
+    # a roll back, and the champion alias moved on
+    assert monitor(lines(["new"] * 500) + lines(["old"] * 500, start=500)) == ERROR
+    problem = capsys.readouterr().err
+    assert "of run old, and models:/m/1 is from run new" in problem
+
+
+def test_two_models_with_the_same_version_number_are_not_mixed(capsys, monitor):
+    assert monitor(lines(["old"] * 900) + lines(["new"] * 100, start=900)) == TOO_FEW
+    assert "too few predictions: 100 in the window" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("loaded", [(None, None, None), (0, 1000, 2000)])  # old lines have no load time
+def test_after_a_roll_back_only_the_last_roll_out_counts(capsys, monitor, loaded):
+    """new, old, new: the first roll-out of the same model saw other applicants."""
+    first = lines(["new"] * 1000, 0, loaded[0], factor=3)
+    second = lines(["old"] * 1000, 1000, loaded[1])
+    assert monitor(first + second + lines(["new"] * 1000, 2000, loaded[2])) == STABLE
+    assert "400 of 1000 predictions of the latest roll-out, run new" in capsys.readouterr().out
+    assert monitor(first + second + lines(["new"] * 50, 2000, loaded[2])) == TOO_FEW
+
+
+def test_a_late_request_of_the_replaced_model_starts_no_roll_out(capsys, monitor):
+    current = lines(["new"] * 500, start=1000, loaded=1000)
+    late = lines(["old"], start=1200, loaded=0)
+    assert monitor(lines(["old"] * 500, loaded=0) + current[:200] + late + current[200:]) == STABLE
+    assert "400 of 500 predictions of the latest roll-out, run new" in capsys.readouterr().out
+
+
+def test_a_restart_with_the_same_model_goes_on_with_its_roll_out(capsys, monitor):
+    parts = lines(["old"] * 300, loaded=0), lines(["new"] * 150, 300, 300), lines(["new"] * 150, 450, 450)
+    assert monitor(sum(parts, [])) == STABLE
+    assert "300 of 300 predictions" in capsys.readouterr().out
+
+
+def test_old_predictions_do_not_hide_a_recent_shift(capsys, monitor):
+    normal, shifted = lines(["new"] * 8000), lines(["new"] * 400, start=8000, factor=3)
+    assert monitor(normal + shifted) == ACTED
+    assert "act: amount" in capsys.readouterr().out
+    assert monitor(normal + shifted, "--last", "8400") == STABLE  # which is why the window is short
+
+
+def test_hours_leave_older_predictions_out(monitor):
+    records = lines(["new"] * 300, factor=3) + lines(["new"] * 300, start=10_000)
+    assert monitor(records, "--hours", "5") == STABLE
+    assert monitor(records, "--hours", "1") == TOO_FEW  # one prediction a minute
+
+
+@pytest.mark.parametrize(("factor", "code", "word"), [(1, STABLE, "no drift"), (3, ACTED, "act: amount")])
+def test_the_exit_code_says_what_was_found(capsys, monitor, factor, code, word):
+    assert monitor(lines(["new"] * 1000, factor=factor)) == code
+    shown = capsys.readouterr().out
+    assert word in shown and "2026-01-01T10:00:00+00:00 to 2026-01-01T16:39:00+00:00" in shown
+
+
+def test_a_small_shift_is_not_reported_as_no_drift(capsys, monitor):
+    records = lines(["new"] * 400)
+    for record in records[::6]:
+        record["features"]["amount"] = 17_999
+    assert monitor(records) == WATCHED
+    shown = capsys.readouterr().out
+    assert "watch: amount" in shown and "no drift" not in shown
+
+
+def test_a_small_sample_and_a_broken_log_have_their_own_codes(tmp_path, capsys, monitor):
+    assert monitor(lines(["new"] * 199)) == TOO_FEW
+    assert "says nothing about drift" in capsys.readouterr().out
+    (tmp_path / "predictions.jsonl").write_text('{"time": "2026-01-01')
+    with pytest.raises(SystemExit) as stopped:
         main()
+    assert stopped.value.code == ERROR and "line 1 of" in capsys.readouterr().err
+    assert len({STABLE, ACTED, ERROR, WATCHED, TOO_FEW}) == 5
+
+
+def test_the_champion_that_the_settings_name_is_the_default(tmp_path, monkeypatch, monitor, capsys):
+    monitor(lines(["new"] * 300))
+    params = yaml.safe_load((ROOT / "params.yaml").read_text())
+    params["promotion"] |= {"registered_model": "other", "alias": "live"}
+    (tmp_path / "params.yaml").write_text(yaml.safe_dump(params))
+    asked = []
+    reference = {"score": build_reference(pd.DataFrame(), np.linspace(0, 1, 300))["score"]}
+    monkeypatch.setattr(
+        "credit_risk.registry.model_metadata", lambda uri: asked.append(uri) or {"reference": reference}
+    )
+    log = str(tmp_path / "predictions.jsonl")
+    monkeypatch.setattr(sys, "argv", ["monitor", log, "--params", str(tmp_path / "params.yaml")])
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == STABLE and asked == ["models:/other@live"]

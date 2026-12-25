@@ -41,6 +41,9 @@ NUMERIC: dict[str, tuple[float, float]] = {
     "age": (18, 100),
 }
 
+# Counted in whole units: a loan runs for 12 or 13 months. Every row of the data is a whole number too.
+WHOLE = ("duration", "age")
+
 # column: source code -> label
 CODES: dict[str, dict[int, str]] = {
     "status": {

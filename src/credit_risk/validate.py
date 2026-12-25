@@ -4,7 +4,7 @@ import pandas as pd
 import pandera.pandas as pa
 from pandera.errors import SchemaErrors
 
-from .schema import CATEGORICAL, NEGATIVE, NUMERIC, POSITIVE, TARGET
+from .schema import CATEGORICAL, NEGATIVE, NUMERIC, POSITIVE, TARGET, WHOLE
 
 MIN_ROWS = 200
 
@@ -14,7 +14,11 @@ class DataValidationError(ValueError):
 
 
 def contract() -> pa.DataFrameSchema:
-    columns = {c: pa.Column(float, pa.Check.in_range(lo, hi)) for c, (lo, hi) in NUMERIC.items()}
+    whole = pa.Check(lambda values: values % 1 == 0, name="whole_number")
+    columns = {
+        c: pa.Column(float, [pa.Check.in_range(lo, hi), *([whole] if c in WHOLE else [])])
+        for c, (lo, hi) in NUMERIC.items()
+    }
     columns |= {c: pa.Column(str, pa.Check.isin(levels)) for c, levels in CATEGORICAL.items()}
     columns[TARGET] = pa.Column(str, pa.Check.isin([POSITIVE, NEGATIVE]))
     return pa.DataFrameSchema(
