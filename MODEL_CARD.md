@@ -137,10 +137,10 @@ under Annex III, point 5(b). The Digital Omnibus on AI moved the date these obli
 | 9 Risk management | gates on skill and cost, a search for a fairer model, promotion only with bootstrap evidence, a registry error never promotes | a written risk register and misuse analysis |
 | 10 Data governance | data contract, SHA-256 of the data, a [datasheet](docs/datasheet.md) with the codebook, protected attributes kept out of the model and audited by the groups the data records | data that represents today's applicants |
 | 11 Technical documentation | README, this card, `RESULTS.md`, every MLflow run with parameters, data hash and metrics | the Annex IV structure |
-| 12 Record-keeping | with `PREDICTION_LOG`: time, request id, model version, inputs, score, decision and reasons for every request | retention rules, tamper-proof storage |
+| 12 Record-keeping | with `PREDICTION_LOG`: time, request id, model version and training run, inputs, score, decision and reasons for every request | retention rules, tamper-proof storage |
 | 13 Information for deployers | this card: intended use, performance, threshold, limits | instructions for use written for a lender |
 | 14 Human oversight | the model never refuses anyone on its own: a risky applicant goes to `review`, with the reasons | the review workflow itself |
-| 15 Accuracy, robustness, security | gates, drift monitoring, typed input validation, skops instead of pickle, signed build provenance, vulnerability scan | adversarial testing, authentication on the API |
+| 15 Accuracy, robustness, security | gates, drift monitoring, typed input validation, skops instead of pickle, signed build provenance, vulnerability scan, an [assessment of the API](docs/api-security.md) | adversarial testing, authentication on the API |
 | 27 Fundamental rights impact assessment | the fairness audit is one input to it | the assessment, which is the deployer's |
 | 17, 43, 49, 72, 73 | | quality management, conformity assessment, EU database registration, post-market monitoring plan, incident reporting: organisational, not code |
 

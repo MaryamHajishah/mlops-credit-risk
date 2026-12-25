@@ -221,7 +221,7 @@ class BodyLimit:
         return await self.app(scope, replay, send)
 
 
-app = FastAPI(title="credit-risk", version="0.5.0", lifespan=lifespan)
+app = FastAPI(title="credit-risk", version="0.6.0", lifespan=lifespan)
 app.add_middleware(BodyLimit)
 
 

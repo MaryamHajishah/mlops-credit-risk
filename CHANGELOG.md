@@ -6,6 +6,40 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
+### Added
+
+- An assessment against the 28 tests of the [ML Test Score](docs/ml-test-score.md), with a final score of 2.5, and one against the [OWASP API Security Top 10 2023](docs/api-security.md). Three of its risks are not met: the API has no access control of its own ([record 0023](docs/decisions/0023-leave-access-control-to-a-gateway.md)).
+- `/predict` refuses a request body over 16 KiB with a 413.
+- CI fails if a table of the release, the choices or the groups in RESULTS.md differs from the numbers of the run, and a test fails if the version numbers disagree.
+- A weekly OpenSSF Scorecard run, with its results under code scanning.
+- Each line of the prediction log names the training run of the model (`model_run_id`).
+
+### Changed
+
+- The Kubernetes deployment has its own namespace, `credit-risk`, which enforces the Restricted profile of the Pod Security Standards. An earlier deployment in another namespace is not moved: delete it by hand.
+- `params.yaml` accepts only `C` and `max_iter` for the logistic regression, and `n_estimators`, `learning_rate` and `max_depth` for gradient boosting.
+- A newer push to `main` no longer cancels a CI run that has started.
+- Record 0010 is replaced by [record 0022](docs/decisions/0022-use-a-synthetic-input-example.md): the example applicant has no part in the reasons.
+- Locked update: MLflow 3.18.2, which is also the new minimum version of `mlflow-skinny`.
+
+### Fixed
+
+- The drift report stops when a model input is missing from the log. It used to leave the input out and could report "no drift".
+- The drift report stops when the latest predictions are from another training run than the model they are compared with, and it does not mix two models that have the same version number.
+- The drift report tells apart numbers that differ after the sixth digit, in an input with 10 values or fewer.
+- A gate set to nan, an infinite cost and an empty data hash are refused. Each of them switched a check off.
+- A setting such as `class_weight` is refused. The fit with a fairness penalty ignored it, and the run recorded it.
+- An unknown name after `--model` gives an error that lists the valid ones.
+- The vulnerability scan reads `.trivyignore.yaml` when it exists, as SECURITY.md says, and CI states the Trivy version.
+
+### Security
+
+- Promotion loads the champion with the allow-list of types in this repository. It used to trust the list inside the model file, so a tampered file could run code.
+- A new prediction log can be read only by the user that runs the service.
+- The pods get no service account token.
+
 ## [0.5.0] - 2026-12-24
 
 ### Changed
@@ -127,7 +161,8 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 - Data validation, training with MLflow tracking, a gate on ROC AUC and a model registry with a `champion` alias.
 - A FastAPI service that serves the champion, a Dockerfile, tests on synthetic data and a CI workflow.
 
-[Unreleased]: https://github.com/MaryamHajishah/mlops-credit-risk/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/MaryamHajishah/mlops-credit-risk/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.6.0
 [0.5.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.5.0
 [0.4.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.4.0
 [0.3.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.3.0

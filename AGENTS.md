@@ -16,6 +16,8 @@ A pipeline that trains a credit-risk model on the South German Credit dataset, r
 | Datasheet | [docs/datasheet.md](docs/datasheet.md) |
 | Data contract | [src/credit_risk/schema.py](src/credit_risk/schema.py) |
 | Security policy | [SECURITY.md](SECURITY.md) |
+| ML Test Score | [docs/ml-test-score.md](docs/ml-test-score.md) |
+| API security | [docs/api-security.md](docs/api-security.md) |
 
 ## Commands
 
@@ -33,7 +35,7 @@ Run `make lint` and `make test` before a pull request.
 - `make export`: write the champion to `dist/model`
 - `make image`: build the image with the champion inside
 - `make smoke`: run the image and check it from outside
-- `make kind`: deploy the image to a local cluster
+- `make kind`: deploy the image to a local cluster, in the namespace `credit-risk`
 
 ## Working rules
 
@@ -54,4 +56,5 @@ Run `make lint` and `make test` before a pull request.
 - A new model that passes the gates is still refused if it does not beat the champion. That is the expected result, see [record 0003](docs/decisions/0003-promote-on-cost-with-a-paired-bootstrap.md).
 - The model is chosen on the training rows only, and a tie goes to the simpler one. Never use the held-out rows to choose, see [record 0019](docs/decisions/0019-choose-the-candidate-by-cross-validation.md).
 - Age is used in training only, for the penalty of a logistic regression. The penalty is chosen on the training rows, on the folds of the model choice. Never make age an input of the model or the API. A ratio below 0.80 is a warning and never blocks a release, see [record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md).
+- `train` in CI compares RESULTS.md with its own numbers. If they differ, find out why before you change the document.
 - Sex is not recoverable from the data. Never derive it, see [record 0018](docs/decisions/0018-audit-only-groups-the-data-can-recover.md).
