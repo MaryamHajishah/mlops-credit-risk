@@ -73,5 +73,7 @@ if __name__ == "__main__":
     ]:
         status, _ = call(base, "/predict", APPLICANT | change)
         expect(name, status == 422, f"HTTP {status}")
+    status, _ = call(base, "/predict", APPLICANT | {"note": "x" * 20_000})
+    expect("oversized body refused", status == 413, f"HTTP {status}")
     status, text = call(base, "/metrics")
     expect("metrics", status == 200 and "credit_risk_predictions_total" in text, f"HTTP {status}")

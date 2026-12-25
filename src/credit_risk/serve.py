@@ -34,6 +34,7 @@ MODEL_URI = os.getenv("MODEL_URI", "models:/credit-risk-sgc@champion")
 REFRESH_SECONDS = float(os.getenv("MODEL_REFRESH_SECONDS", "60"))
 PREDICTION_LOG = os.getenv("PREDICTION_LOG")
 WINDOW = 1000  # latest scores used for the live drift gauge
+MAX_BODY = 16 * 1024  # bytes. A full request has about 700
 
 PREDICTIONS = Counter("credit_risk_predictions_total", "Predictions served", ["decision", "model_version"])
 LATENCY = Histogram("credit_risk_predict_seconds", "Time to score one applicant")
@@ -193,7 +194,35 @@ async def lifespan(_: FastAPI):
     yield
 
 
+class BodyLimit:
+    """Refuse a request body over MAX_BODY with a 413. The bytes are counted as they arrive, because a
+    client can leave out the Content-Length header or lie in it."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        body, more = b"", True
+        while more:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return None
+            body, more = body + message.get("body", b""), message.get("more_body", False)
+            if len(body) > MAX_BODY:
+                refusal = JSONResponse({"detail": f"the request body is over {MAX_BODY} bytes"}, 413)
+                return await refusal(scope, receive, send)
+        whole = [{"type": "http.request", "body": body, "more_body": False}]
+
+        async def replay():
+            return whole.pop() if whole else await receive()
+
+        return await self.app(scope, replay, send)
+
+
 app = FastAPI(title="credit-risk", version="0.5.0", lifespan=lifespan)
+app.add_middleware(BodyLimit)
 
 
 @app.exception_handler(RequestValidationError)
@@ -259,7 +288,8 @@ def record(prediction: Prediction, features: dict, probability: float, model: Lo
             line = {"time": datetime.now(UTC).isoformat(), **prediction.model_dump()}
             line |= {"model_run_id": model.run_id, "features": features}
             try:
-                with open(PREDICTION_LOG, "a") as f:
+                # The answers are personal data, so only the owner may read a new log file.
+                with open(PREDICTION_LOG, "a", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
                     f.write(json.dumps(line) + "\n")
             except OSError:  # a full disk must not stop decisions, but it must be visible
                 LOG_ERRORS.inc()
