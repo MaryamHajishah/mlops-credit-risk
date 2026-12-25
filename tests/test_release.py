@@ -68,7 +68,6 @@ class Pipeline:
         assert winner["version"] == champion() and winner["threshold"] == artifact.threshold
         assert winner["held_out"]["cost"] == pytest.approx(cost)
 
-        self.monkeypatch.setattr(audit, "development_report", lambda *_: None)  # tested in test_audit.py
         self.capsys.readouterr()
         audit.run(self.params, self.selection, model=self.model)
         audited = self.capsys.readouterr().out
@@ -181,7 +180,7 @@ def test_plain_training_is_an_experiment(steps):
     assert mlflow.get_run(better["run_id"]).data.tags["outcome"] == "experiment"  # and it stays visible
 
 
-def test_a_model_without_a_recipe_borrows_no_figures(steps, monkeypatch):
+def test_a_model_without_a_recipe_borrows_no_figures(steps):
     """The model of version 1 was stored before recipes were."""
     steps.pipeline()
     export(dst=steps.model, params=steps.params)
@@ -192,7 +191,6 @@ def test_a_model_without_a_recipe_borrows_no_figures(steps, monkeypatch):
     steps.runs.unlink()
     winner = release.manifest(steps.model, steps.runs, steps.params)["winner"]
     assert winner["recipe"] == winner["development"] == winner["recipe_sha256"] == release.UNAVAILABLE
-    monkeypatch.setattr(audit, "development_report", lambda *_: None)
     steps.capsys.readouterr()
     audit.run(steps.params, steps.selection, model=steps.model)
     assert "stored without its recipe, so nothing below is claimed for it" in steps.capsys.readouterr().out
