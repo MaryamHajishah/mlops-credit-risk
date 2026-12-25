@@ -172,7 +172,7 @@ drift: duration, amount. Check the source data, then retrain.
 
 | Job | What it does | What it blocks |
 |---|---|---|
-| `test` | ruff, zizmor on the workflows, 229 tests on synthetic data with a private MLflow backend, coverage of at least 85% | a broken rule or an untested one, an unpinned action |
+| `test` | ruff, zizmor on the workflows, 231 tests on synthetic data with a private MLflow backend, coverage of at least 85% | a broken rule or an untested one, an unpinned action |
 | `train` | takes the released model out of the published image after checking its signature, downloads the data, chooses one of three candidates and a penalty, trains the model, compares it with the released one, exports the winner and scores the example stored with it, writes both choices, the release, the warnings and the approval rates by group to the job summary, and compares them with RESULTS.md | a released model that is missing, unsigned or unreadable, changed data, a number or a decision that differs from RESULTS.md, a model that cannot score its own example |
 | `image` | builds the image with the champion inside, scans it with Trivy, writes an SBOM, runs it, deploys it to a kind cluster, calls it from outside, sends the cluster a privileged pod | a HIGH or CRITICAL vulnerability that an update would fix, an image that builds but cannot serve, a namespace that accepts the privileged pod |
 | publish | on `main`, pushes the image that passed these checks (it is not rebuilt), waits until the registry returns its digest and signs its build provenance and SBOM | |
