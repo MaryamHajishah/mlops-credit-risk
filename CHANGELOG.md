@@ -6,6 +6,29 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-25
+
+The documents now start with the release of a model, and are half as long. The model, the code and the numbers do not change.
+
+### Added
+
+- The README says what can go wrong when a model is released, what stops it and where the proof is. It shows two refused models and how to run the released image with one command.
+- CI runs that `docker run` command against the image it has just built.
+- The index of the decision records names the five to read first.
+
+### Changed
+
+- Each fact has one home, and the other documents link to it. The long tables of `make audit`, the codebook with its counts and the full assessments are complete at the tag `v1.1.0`.
+- The rule for commit messages is "Conventional Commits, without trailers".
+
+### Removed
+
+- The results on earlier data. They are at the tag `v1.0.0`.
+
+### Fixed
+
+- SECURITY.md and the Dependabot settings said that alerts and security updates are switched off. Both are on.
+
 ## [1.1.0] - 2026-12-25
 
 CI now compares a new model with the one that is really released, and the documents say when the model is not worth using. The released model does not change.
