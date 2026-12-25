@@ -1,6 +1,10 @@
 # mlops-credit-risk
 
-Trains a credit-risk model, looks for a fairer version of equal cost, refuses to release it unless it makes cheaper decisions than the model already in service, and then serves and monitors it.
+Estimates from past loans how likely an applicant is not to repay, and replaces the model in use only when a new one is shown to make cheaper decisions.
+
+- **What it does:** it trains a model on 1,000 German loans from 1973 to 1975, tests it, runs it as a web service and watches it for change. The service approves an application or sends it to a person. It never refuses anyone.
+- **What it found:** sending an application to a person only when its risk is above 50% costs more than having a person review all of them. A limit taken from the costs, 1/6, is cheaper, but on the 200 test applicants only just: 0.670 per applicant against 0.700. Applicants under 26 are approved less often, and their risk is underestimated.
+- **What it is not:** a system for real lending. It is a demonstration on old data, and the service has no access control.
 
 [![CI](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2FMaryamHajishah%2Fmlops-credit-risk%2Fmain%2Fpyproject.toml)](pyproject.toml)
@@ -16,21 +20,22 @@ Trains a credit-risk model, looks for a fairer version of equal cost, refuses to
   <br><sub>The released logistic regression, out-of-fold predictions on all 1,000 applicants of South German Credit. The table below uses the 200 held-out rows.</sub>
 </p>
 
-A classifier with a ROC AUC of 0.75 can still make bad decisions. The South German Credit dataset comes with a cost matrix: approving an applicant who defaults costs 5, sending a good one to review costs 1. Under those costs, the usual 0.50 cut-off is more expensive than reviewing every applicant by hand in all 50 of 50 random splits. The pipeline therefore derives the threshold from the costs and treats cost as the metric that decides a release.
+The costs come with the dataset: approving an applicant who defaults costs 5, sending a good one to review costs 1. Under them, the usual 0.50 cut-off is more expensive than reviewing everyone in 50 of 50 random splits. So the threshold is derived from the costs, and cost decides a release.
 
 ## What it does
 
 | Claim | Measured | Where to check |
 |---|---|---|
 | The decision threshold comes from the costs | 0.670 per applicant at 1/6, 0.900 at 0.50, 0.700 with no model. Over 50 random splits: 0.588, 0.941 and 0.700 | `make audit` |
-| The model is chosen without the held-out rows | cross-validated cost 0.558 for logistic regression and 0.548 for gradient boosting. The difference of 0.010 is inside one standard error (0.022), so the simpler one is chosen | `make pipeline`, [test_select.py](tests/test_select.py) |
+| The model is chosen without the held-out rows | cross-validated cost 0.558 for logistic regression and 0.548 for gradient boosting, a difference inside one standard error (0.022), so the simpler one is chosen | `make pipeline`, [test_select.py](tests/test_select.py) |
 | A model without skill is never registered | baseline rejected by three gates (ROC AUC, Brier skill, cost) | `uv run python -m credit_risk.train --model baseline` |
 | A challenger needs evidence | the champion's configuration trained again: bootstrap confidence 0.00, 0.90 needed | `make pipeline` a second time |
 | Training looks for a fairer model of equal cost | good applicants under 26 are approved at 0.81 of the rate of the others, up from 0.72, at the same cross-validated cost. The ratio among all applicants is 0.75, which is a warning | `make pipeline`, [record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md) |
 | A registry outage cannot promote a model | the run fails and the champion stays | [test_train.py](tests/test_train.py) |
 | Protected attributes stay out | dropping them costs 0.006 cross-validated ROC AUC, inside the noise. Age is used in training only, to narrow the gap | `make audit`, [model card](MODEL_CARD.md) |
 | Invalid input is refused | 422 for an unknown category, a number out of range, infinity or a protected attribute, 413 for a body over 16 KiB | [test_serve.py](tests/test_serve.py) |
-| A new champion is served without a restart | alias checked every 60 s, the old model keeps serving if the registry is down | [test_serve.py](tests/test_serve.py) |
+| An invalid score is never a decision | HTTP 500 and a metric if the score is nan or infinite | [test_serve.py](tests/test_serve.py) |
+| A new champion is served without a restart | alias checked every 60 s, the old model keeps serving if the registry is down or the new model cannot score a made-up applicant | [test_serve.py](tests/test_serve.py) |
 | Drift is detected | 400 applicants from the same dataset: score PSI 0.02, exit 0. Larger and longer loans: PSI 0.58 and 2.37, exit 1 | [Monitoring](#monitoring) |
 | The image runs on its own | model inside, non-root, read-only file system, in a namespace that enforces the Restricted profile | `make image smoke kind` |
 | Every decision says why | up to 3 answers that raise the risk most above that of the average applicant | [test_explain.py](tests/test_explain.py), [Serving](#serving) |
@@ -63,6 +68,9 @@ logistic_regression: promoted. first model to pass the gates
   roc_auc 0.736  brier_skill 0.148  cost 0.670 (no model: 0.700)
   warning: age under 26: approval ratio among applicants 0.750 is below the target 0.80
   warning: personal_status female: single: approval ratio among good applicants 0.794 is below the target 0.80
+  warning: age under 26: observed bad rate 0.432 is 2.27 standard errors above the mean predicted risk 0.342
+  warning: personal_status female: non-single or male: single: observed bad rate 0.366 is 2.51 standard errors above the mean predicted risk 0.293
+  warning: personal_status male: married/widowed: observed bad rate 0.262 is 2.28 standard errors below the mean predicted risk 0.313
 ```
 
 Then `make ui` shows the runs at http://localhost:5000, and `make serve` starts the API with a filled-in example at http://localhost:8000/docs.
@@ -75,11 +83,7 @@ make image smoke
 ok    ready: {"status":"ready","model_version":"1"}
 ok    predict: {"request_id":"6ea01fb5-...","default_probability":0.0818,"decision":"approve","threshold":0.1667,"model_version":"1","reasons":[...]}
 ok    reasons: 3 given
-ok    unknown category refused: HTTP 422
-ok    out of range refused: HTTP 422
-ok    protected attribute refused: HTTP 422
-ok    oversized body refused: HTTP 413
-ok    metrics: HTTP 200
+...
 ```
 
 ## How a model gets released
@@ -103,21 +107,23 @@ flowchart LR
 
 **Data contract.** [schema.py](src/credit_risk/schema.py) lists every column with its codes, labels and accepted values. The download, the pandera checks, the API request model and the test data are all built from it. The downloaded file and the parsed data must each match a pinned SHA-256. The [datasheet](docs/datasheet.md) has the codebook and what is known about the data.
 
-**Model choice.** Three candidates are compared by 5-fold cross-validation repeated 10 times, on the 800 training rows only. The simplest one whose cost is within one standard error of the lowest is chosen, and only that one is trained and released. The choice is written to `dist/selection.json`, and training stops if that file is missing or was made with other data or settings. The 200 held-out rows are used once per release, for the gates and against the champion ([record 0019](docs/decisions/0019-choose-the-candidate-by-cross-validation.md)).
+**Model choice.** Three candidates are compared by 5-fold cross-validation repeated 10 times, on the 800 training rows only. The simplest one whose cost is within one standard error of the lowest is chosen, and only that one is trained and released. The 200 held-out rows are used once per release, for the gates and against the champion ([record 0019](docs/decisions/0019-choose-the-candidate-by-cross-validation.md)).
 
 **Gates.** ROC AUC of at least 0.70, probabilities at least 10% better than the base rate (Brier skill), and a lower cost than both approving everyone and reviewing everyone. Failed runs stay visible in MLflow.
 
-**Fairness.** Plain logistic regression approves good applicants under 26 less often than other good applicants. So its training looks for a fairer version: a penalty on that gap is tried at five strengths, on the same training folds. Among the versions within one standard error of the cheapest, the smallest penalty that brings the ratio to 0.80 is used. Age enters this step of the training only. It is not an input of the model, and the API refuses it.
+**Fairness.** Plain logistic regression approves good applicants under 26 less often than other good applicants. So a penalty on that gap is tried at five strengths, on the same training folds. Among the versions within one standard error of the cheapest, the smallest penalty that brings the ratio to 0.80 is used. Age enters this step of the training only. It is not an input of the model, and the API refuses it ([record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md)).
 
-The price is calibration: the released model predicts a mean risk of 0.34 for applicants under 26, and 0.43 of them had a bad outcome. Any ratio that stays below 0.80 is published as a warning in the run, its MLflow tags and the job summary. It does not block the release. Groups under 50 are shown, never judged ([record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md)).
+**Warnings.** Each run warns about an approval ratio below 0.80, and about a group whose observed bad rate is more than 1.96 standard errors from its mean predicted risk. The second test flags about one well calibrated group in twenty by chance ([record 0024](docs/decisions/0024-warn-about-calibration-by-group.md)). Warnings go to the output, the MLflow tags and the job summary, and never block a release. Groups under 50 are shown, never judged.
 
 **Promotion.** The champion is loaded and scored again on the same held-out rows as the challenger. A paired bootstrap over those rows gives the probability that the challenger costs less. The alias moves at 0.90 or more. A tie is not an improvement, so retraining the same model changes nothing.
 
-**Roll back.** Versions are kept, so going back is one command:
+**Roll back.** Versions are kept, so an API that reads from the registry goes back with one command, which a test runs:
 
 ```bash
 MLFLOW_TRACKING_URI=sqlite:///mlflow.db uv run python -c "from mlflow import MlflowClient; MlflowClient().set_registered_model_alias('credit-risk-sgc', 'champion', '1')"
 ```
+
+An image has its model inside and does not follow the alias. There, going back means deploying the image of an earlier commit, which nobody has tried.
 
 ## Serving
 
@@ -132,15 +138,15 @@ curl -s localhost:8000/predict -H 'content-type: application/json' -d '{"duratio
              {"feature": "property", "value": "car or other", "effect": 0.0105}]}
 ```
 
-**Reasons.** Each answer is replaced, one at a time, by every value it takes in the training data, and the log-odds of default are averaged with the training shares as weights. The answer's effect is the applicant's log-odds minus that average. `effect` gives it as a difference in default probability. The three largest positive effects are returned, so an answer that is average or better is never a reason, and a low-risk applicant can get fewer than three. For the served logistic regression the log-odds effect equals the SHAP value for independent features. The method works for any model and needs one extra call to the model per request ([record 0020](docs/decisions/0020-give-reasons-against-the-average-applicant.md)). The EU Consumer Credit Directive, in force since 20 November 2026, gives an applicant the right to a clear explanation when an automated assessment is involved; these reasons are what the person handling a `review` starts from. See the [model card](MODEL_CARD.md#regulation).
+**Reasons.** Each answer is compared with the average over all training applicants, and `effect` says how much it raises the default probability. Up to three answers are returned, the largest effect first. An answer that is average or better is never a reason. The method works for any model and needs one extra call to it per request ([record 0020](docs/decisions/0020-give-reasons-against-the-average-applicant.md)). The EU Consumer Credit Directive, which applies since 20 November 2026, gives an applicant the right to a clear explanation when an automated assessment is involved; these reasons are what the person handling a `review` starts from. See the [model card](MODEL_CARD.md#regulation).
 
 The threshold, the feature list, the drift reference and the distribution of each answer are stored inside the model, so serving cannot disagree with training. `/health` is the liveness probe, `/ready` the readiness probe, `/metrics` is for Prometheus. The API refuses pickled models, because loading a pickle can run code. It loads skops files, with an allow-list of types kept in this repository and not in the model file. The promotion step loads the champion the same way.
 
-The API has no authentication, no rate limit and no TLS, so it must not be exposed without a gateway that adds them. The [assessment against the OWASP API Security Top 10](docs/api-security.md) says what is covered and what is not, and [record 0023](docs/decisions/0023-leave-access-control-to-a-gateway.md) gives the reasons.
+The API has no authentication, no rate limit and no TLS, so it must not be exposed without a gateway that adds them. The [API security assessment](docs/api-security.md) says what is covered and what is not.
 
 ## Monitoring
 
-`/metrics` exposes decisions by model version, latency, the score distribution, failed registry checks and a live Population Stability Index (PSI) of the last 1,000 scores. With `PREDICTION_LOG` set, each decision is also written as a JSON line, and the drift report compares every input with the training data. It stops if the latest lines come from another training run than the model it is given. The file holds what applicants answered, so a new one can be read only by its owner, and nothing deletes old lines:
+`/metrics` exposes decisions by model version, latency, the score distribution, invalid scores, failed model updates and a live Population Stability Index (PSI) of the last 1,000 scores. With `PREDICTION_LOG` set, each decision is also written as a JSON line, and the drift report compares every input with the training data. It stops if the latest lines come from another training run than the model it is given. The file holds what applicants answered, so a new one can be read only by its owner, and nothing deletes old lines:
 
 ```bash
 PREDICTION_LOG=predictions.jsonl make serve                                  # terminal 1
@@ -162,17 +168,18 @@ drift: duration, amount. Check the source data, then retrain.
 
 | Job | What it does | What it blocks |
 |---|---|---|
-| `test` | ruff, zizmor on the workflows, 168 tests on synthetic data with a private MLflow backend, coverage of at least 85% | a broken rule or an untested one, an unpinned action |
+| `test` | ruff, zizmor on the workflows, 180 tests on synthetic data with a private MLflow backend, coverage of at least 85% | a broken rule or an untested one, an unpinned action |
 | `train` | downloads the data, chooses one of three candidates and a penalty, trains the model, exports the champion and scores the example stored with it, writes both choices, the release, the warnings and the approval rates by group to the job summary, and compares them with RESULTS.md | changed data, a number that differs from RESULTS.md, a model that fails its gates, a model that cannot score its own example |
 | `image` | builds the image with the champion inside, scans it with Trivy, writes an SBOM, runs it, deploys it to a kind cluster, calls it from outside, sends the cluster a privileged pod | a HIGH or CRITICAL vulnerability that an update would fix, an image that builds but cannot serve, a namespace that accepts the privileged pod |
 | publish | on `main`, pushes the image that passed these checks (it is not rebuilt), waits until the registry returns its digest and signs its build provenance and SBOM | |
 | `scorecard` | weekly and on `main`, runs the [OpenSSF Scorecard](https://github.com/ossf/scorecard) checks and uploads the results to code scanning | |
+| `codeql` | on pull requests, weekly and on `main`, searches the Python code and the workflows for security problems | nothing: a person reads the findings |
 
 ### Supply chain
 
-Every action in the workflow is pinned to a full commit SHA, because a tag can be moved to other code: that is how `tj-actions/changed-files` (March 2025) and `aquasecurity/trivy-action` (March 2026) leaked secrets from thousands of pipelines. Checkouts do not keep the token, each job gets only the permissions it needs, and `make lint` runs [zizmor](https://docs.zizmor.sh) to keep it that way. Base images are pinned by digest. Dependabot proposes updates to the actions, `uv.lock` and the base image every week, but only for releases at least 7 days old.
+Every action in the workflow is pinned to a full commit SHA, because a tag can be moved to other code: that is how `tj-actions/changed-files` (March 2025) and `aquasecurity/trivy-action` (March 2026) leaked secrets. Checkouts do not keep the token, each job gets only the permissions it needs, and `make lint` runs [zizmor](https://docs.zizmor.sh) to keep it that way. Base images are pinned by digest. Dependabot proposes updates to the actions, the direct dependencies and the base image every week, but only for releases at least 7 days old.
 
-When the image is built, its runtime stage installs Debian package updates (security fixes included), so a fix that Debian has already published does not wait for a new upstream `python` image. Two builds of the same commit can therefore differ, and the SBOM and the signed provenance record what shipped. [SECURITY.md](SECURITY.md) sets out the policy, and [decision record 0001](docs/decisions/0001-apply-debian-updates-at-image-build.md) gives the reasons.
+The image build installs Debian package updates, so two builds of the same commit can differ, and the SBOM records what shipped ([record 0001](docs/decisions/0001-apply-debian-updates-at-image-build.md)). [SECURITY.md](SECURITY.md) has the policy and the known findings.
 
 The image on GitHub Container Registry carries a [SLSA](https://slsa.dev) build provenance attestation and a CycloneDX SBOM, both signed through Sigstore. Anyone can check that an image was built by this workflow from this repository:
 
@@ -187,13 +194,12 @@ gh attestation verify oci://ghcr.io/maryamhajishah/mlops-credit-risk:latest -R M
 | Threshold `1 / (1 + 5)` from the cost matrix | 0.50, or a threshold tuned on data | needs no fitting, and follows from the costs when probabilities are calibrated | [0002](docs/decisions/0002-take-the-threshold-from-the-cost-matrix.md) |
 | Cross-validation and the one-standard-error rule choose the model | every candidate against the champion on the held-out rows | the held-out rows then judge one model per release, and a difference inside the noise does not buy complexity | [0019](docs/decisions/0019-choose-the-candidate-by-cross-validation.md) |
 | Cost with a paired bootstrap decides promotion | a higher ROC AUC | ROC AUC ignores the decision: the same model costs 0.900 per applicant at 0.50 and 0.670 at 1/6 | [0003](docs/decisions/0003-promote-on-cost-with-a-paired-bootstrap.md) |
-| Registry alias | registry stages | stages are deprecated in MLflow; an alias moves in one step and rolls back the same way | [0004](docs/decisions/0004-track-and-register-models-in-mlflow.md) |
 | Model baked into the image | loading from the registry at start-up | one image tag is one model, and a registry outage cannot stop a deployment | [0005](docs/decisions/0005-bake-the-model-into-the-image.md) |
-| Protected attributes excluded and audited | excluded only | removing a column does not remove its proxies, so the audit has to stay. It covers only groups the data records | [0018](docs/decisions/0018-audit-only-groups-the-data-can-recover.md) |
+| Protected attributes excluded and audited | excluded only | removing a column does not remove its proxies | [0018](docs/decisions/0018-audit-only-groups-the-data-can-recover.md) |
 | A penalty in training on the approval gap by age among good applicants, and a warning about what remains | reporting only, reweighing, dropping inputs, thresholds by age group | it narrows the gap the most at equal cross-validated cost; thresholds by age would need each applicant's age and decide by it | [0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md) |
 | PSI in a few lines of NumPy | Evidently | one formula is enough here, and it adds nothing to the image | [0008](docs/decisions/0008-compute-drift-with-psi-in-numpy.md) |
-| SQLite tracking store | a tracking server | one developer; `MLFLOW_TRACKING_URI` points at a server without code changes | [0004](docs/decisions/0004-track-and-register-models-in-mlflow.md) |
-| Reasons against the average over all applicants | the SHAP library, or the most common answer | the same result as SHAP for the served model, nothing added to the image, and an answer that is better than average is never a reason; it leaves out interactions between answers | [0020](docs/decisions/0020-give-reasons-against-the-average-applicant.md) |
+| SQLite tracking store and a registry alias | a tracking server, registry stages | one developer; stages are deprecated in MLflow | [0004](docs/decisions/0004-track-and-register-models-in-mlflow.md) |
+| Reasons against the average over all applicants | the SHAP library, or the most common answer | the same result as SHAP for the served model, and nothing added to the image | [0020](docs/decisions/0020-give-reasons-against-the-average-applicant.md) |
 | A made-up typical applicant as the MLflow input example | a row from the data | no real person's data is stored in the model or the image | [0022](docs/decisions/0022-use-a-synthetic-input-example.md) |
 | Actions pinned to commit SHAs, updated after 7 days | version tags | a tag can be moved; a week gives time for a hijacked release to be found | [0011](docs/decisions/0011-pin-and-sign-the-supply-chain.md) |
 | South German Credit | the Statlog copy of German Credit | the Statlog labels are wrong for many columns, so a reason built on them can be false | [0017](docs/decisions/0017-use-the-south-german-credit-release.md) |
@@ -203,36 +209,30 @@ gh attestation verify oci://ghcr.io/maryamhajishah/mlops-credit-risk:latest -R M
 ## Limitations
 
 - 1,000 rows from 1973 to 1975: enough to exercise the pipeline, too few and too old to lend with.
-- Bad credits are heavily oversampled. The 30% base rate and the predicted probabilities do not describe real applicants, and the 1/6 threshold is right only for a population like this sample. See the [datasheet](docs/datasheet.md).
+- Bad credits are heavily oversampled. The 30% base rate and the predicted probabilities do not describe real applicants, and the 1/6 threshold is right only for a population like this sample.
 - The 200 held-out rows are not fresh evidence. Earlier versions of this project scored all three candidates on them, and every release uses the same rows again.
-- The one-standard-error rule can pass over a more complex model that is slightly better.
-- Applicants under 26 are still approved less often (ratio 0.75), and the penalty makes the model underestimate their risk as a group. It was chosen on 83 good applicants under 26, so the ratios are uncertain.
-- On the 200 held-out rows the penalty makes decisions more expensive: 0.670 per applicant against 0.570 without it. Over 50 random splits the average difference is 0.014. Against a champion without the penalty, this model would not be promoted.
-- Groups under 50, such as foreign workers, are not judged at all.
-- Using age in training is a legal question that a real lender would have to settle first.
-- The registry in CI starts empty on every run. A comparison across releases needs a tracking server.
-- No authentication, rate limit or TLS on the API. It needs a gateway in front, and there is none here ([API security](docs/api-security.md)).
-- The [ML Test Score](docs/ml-test-score.md) is 2.5. Among other things, no second person reviews the code, no roll back was ever tried, and nothing reports the age of the served model.
+- Applicants under 26 are still approved less often (ratio 0.75). The penalty was chosen on 83 good applicants under 26, so the ratios are uncertain. Using age in training is a legal question for a real lender.
+- Predicted and observed risk do not fit in three of the six judged groups: it is underestimated under 26 (0.342 against 0.432) and for one code of personal status, and overestimated for married or widowed men ([results](RESULTS.md#calibration-warnings-make-pipeline)).
+- On the 200 held-out rows the penalty makes decisions more expensive: 0.670 per applicant against 0.570 without it. Over 50 random splits the average difference is 0.014. This model would not replace a champion without the penalty.
+- Groups under 50, such as foreign workers, are not judged. The data cannot tell the sexes apart, so nothing here shows whether decisions differ by sex ([record 0018](docs/decisions/0018-audit-only-groups-the-data-can-recover.md)).
+- The registry in CI starts empty on every run. A comparison across releases needs a tracking server. Retraining is started by a person.
+- No authentication, rate limit or TLS on the API, and no gateway here that adds them.
+- The [ML Test Score](docs/ml-test-score.md) is 2.5. No second person reviews the code, and nothing reports the age of the served model.
 - Drift is measured on inputs and scores. Without repayment outcomes, a change in their relation to default goes unseen.
-- Retraining is started by a person.
-- Reasons treat the answers as independent and leave out interactions. They match SHAP values only for an additive model on the log-odds scale, such as the served logistic regression.
-- Some patterns in the data are not what a reader expects. Applicants with real estate have the highest bad rate of the property groups (44%). A reason says what the model learned from this sample and does not say what causes default.
-- The data cannot tell the sexes apart, so nothing here shows whether decisions differ by sex ([record 0018](docs/decisions/0018-audit-only-groups-the-data-can-recover.md)).
+- Reasons treat the answers as independent and leave out interactions. A reason says what the model learned from this sample, not what causes default: here, applicants with real estate have the highest bad rate of the property groups (44%).
 
 ## Layout
 
 ```text
 params.yaml        every setting that changes a run
 src/credit_risk/   schema, data, validate, config, select, train, penalty, evaluate, explain, registry, export, serve, monitor, audit
-tests/             168 tests, no network
+tests/             synthetic data, no network
 scripts/           smoke test, check of RESULTS.md and traffic generator
 deploy/k8s.yaml    Namespace, Deployment, Service, PodDisruptionBudget
 docs/              standards and goals, ML Test Score, API security, datasheet, decision records, chart
-.github/           CI and Scorecard workflows, Dependabot and pull request template
+.github/           CI, CodeQL and Scorecard workflows, Dependabot and pull request template
 .devcontainer/     development environment
-AGENTS.md          rules for coding agents
-CONTRIBUTING.md    set-up, workflow, releases and Definition of Done
-CHANGELOG.md       notable changes by version
+CONTRIBUTING.md    set-up, workflow, releases and Definition of Done (for coding agents: AGENTS.md)
 ```
 
 MIT licence for the code. Data: South German Credit, [UCI dataset 522](https://archive.ics.uci.edu/dataset/522/south+german+credit), DOI [10.24432/C5X89F](https://doi.org/10.24432/C5X89F), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The dataset is downloaded and not redistributed here.

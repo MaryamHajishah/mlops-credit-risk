@@ -13,7 +13,7 @@ from credit_risk.explain import typical_applicant
 from credit_risk.export import export
 from credit_risk.registry import champion_version, load_pipeline, model_metadata
 from credit_risk.schema import FEATURES, PROTECTED
-from credit_risk.train import load_split, run
+from credit_risk.train import load_split, main, run
 
 NAME = "credit-risk-sgc"
 WEAK = [*PROTECTED, "status"]  # a model without its best feature
@@ -92,6 +92,23 @@ def test_an_approval_gap_is_a_warning_and_never_blocks(workspace):
     assert result["fairness_warnings"][-1] == "no fairer version of this model was searched"
     tags = MlflowClient().get_run(result["run_id"]).data.tags
     assert "below the target 0.80" in tags["fairness_warnings"] and tags["gate"] == "passed"
+
+
+def test_a_calibration_warning_never_blocks(workspace, tmp_path, monkeypatch, capsys):
+    """Half of the applicants under 26 get a bad outcome that their answers do not explain."""
+    frame = synthetic_frame(1200)
+    young = frame.index[frame["age"] < 26]
+    frame.loc[young[::2], "class"] = "bad"
+    frame.to_csv(workspace.parent / "credit.csv", index=False)
+    out = tmp_path / "runs.jsonl"
+    monkeypatch.setattr("sys.argv", ["train", "--params", str(workspace), "--out", str(out)])
+    main()
+    result = json.loads(out.read_text())
+    assert result["registered"] and result["promoted"]
+    (warning,) = (w for w in result["calibration_warnings"] if w.startswith("age under 26: observed"))
+    assert "above the mean predicted risk" in warning and f"warning: {warning}" in capsys.readouterr().out
+    tags = MlflowClient().get_run(result["run_id"]).data.tags
+    assert warning in tags["calibration_warnings"] and tags["gate"] == "passed"
 
 
 def test_age_is_not_an_input_of_a_model_trained_with_the_penalty(workspace, edit, tmp_path):

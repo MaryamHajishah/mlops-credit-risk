@@ -31,3 +31,5 @@ Chosen option: "skops files with an allow-list of types", because skops only loa
 ### Confirmation
 
 `test_a_pickled_model_is_not_served` in [test_serve.py](../../tests/test_serve.py).
+
+25 December 2026: the gap in the promotion step was closed in version 0.6.0. It loads the champion with `load_pipeline()`, see `test_promotion_refuses_a_champion_with_a_type_outside_the_list` in [test_registry.py](../../tests/test_registry.py).

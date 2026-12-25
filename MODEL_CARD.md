@@ -98,6 +98,18 @@ and "female: single" among good applicants (0.794, down from 0.856 without the p
 outcome. Without the penalty it predicts 0.380. So it underestimates the risk of younger applicants as a group. Equal
 opportunity and calibration cannot both hold when the bad rates of the groups differ.
 
+**Calibration warnings** ([record 0024](docs/decisions/0024-warn-about-calibration-by-group.md)). Each run compares the observed bad rate of every
+judged group with its mean predicted risk and warns above 1.96 standard errors. Three of the six judged groups are flagged:
+
+| Group | Predicted risk | Observed | Standard errors apart | What it means for the group |
+|---|---|---|---|---|
+| Age under 26 | 0.342 | 0.432 | 2.27 | risk underestimated: more applicants with a bad outcome are approved, who may get a credit they cannot repay |
+| Personal status: female: non-single or male: single | 0.293 | 0.366 | 2.51 | the same |
+| Personal status: male: married/widowed | 0.313 | 0.262 | -2.28 | risk overestimated: more good applicants wait for a review |
+
+Each group is tested by itself, so about one well calibrated group in twenty is flagged by chance. The groups overlap, and the
+formula treats applicants as independent, so this is a screen and no proof.
+
 The penalty was chosen on 83 good applicants under 26, so the ratios are uncertain. Using age in training is itself a legal
 question that a real lender would have to settle first.
 
@@ -112,7 +124,7 @@ does not remove the gap by itself. `RESULTS.md` has the audit over all 1,000 app
   all three candidates on them. They are not fresh evidence.
 - **Old, small data.** Amounts are in Deutsche Mark and went through a transformation that is not documented.
 - **Calibration** is checked through the Brier score, which is coarse at this sample size, and through the mean predicted
-  risk by group. The 1/6 threshold assumes calibrated probabilities, and for applicants under 26 they are too low. The oversampling also means
+  risk by group. The 1/6 threshold assumes calibrated probabilities, and for three groups they do not fit (see [Fairness](#fairness)). The oversampling also means
   that the probabilities hold only for a population with the same base rate.
 - **No labels after release.** Drift detection watches inputs and scores. It cannot see whether the
   model still predicts defaults correctly until repayment outcomes arrive.
@@ -140,7 +152,7 @@ under Annex III, point 5(b). The Digital Omnibus on AI moved the date these obli
 | 12 Record-keeping | with `PREDICTION_LOG`: time, request id, model version and training run, inputs, score, decision and reasons for every request | retention rules, tamper-proof storage |
 | 13 Information for deployers | this card: intended use, performance, threshold, limits | instructions for use written for a lender |
 | 14 Human oversight | the model never refuses anyone on its own: a risky applicant goes to `review`, with the reasons | the review workflow itself |
-| 15 Accuracy, robustness, security | gates, drift monitoring, typed input validation, skops instead of pickle, signed build provenance, vulnerability scan, an [assessment of the API](docs/api-security.md) | adversarial testing, authentication on the API |
+| 15 Accuracy, robustness, security | gates, drift monitoring, typed input validation, no decision on an invalid score, skops instead of pickle, signed build provenance, vulnerability scan, an [assessment of the API](docs/api-security.md) | adversarial testing, authentication on the API |
 | 27 Fundamental rights impact assessment | the fairness audit is one input to it | the assessment, which is the deployer's |
 | 17, 43, 49, 72, 73 | | quality management, conformity assessment, EU database registration, post-market monitoring plan, incident reporting: organisational, not code |
 

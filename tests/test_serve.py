@@ -1,13 +1,20 @@
 import asyncio
 import json
+import math
+import re
 import stat
+import subprocess
+import sys
+from dataclasses import replace
 
 import mlflow
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from mlflow.exceptions import MlflowException
 
 import credit_risk.serve as serve
+from conftest import ROOT
 from credit_risk.export import export
 from credit_risk.schema import PROTECTED
 from credit_risk.train import run
@@ -211,3 +218,92 @@ def test_only_the_owner_can_read_a_new_prediction_log(api, workspace, tmp_path, 
     monkeypatch.setattr(serve, "PREDICTION_LOG", str(log))
     assert api.post("/predict", json=SAFE).status_code == 200
     assert stat.S_IMODE(log.stat().st_mode) == 0o600
+
+
+class Constant:
+    """A model that gives every applicant the same score."""
+
+    def __init__(self, score):
+        self.score = score
+
+    def predict_proba(self, X):
+        return np.tile([1 - self.score, self.score], (len(X), 1))
+
+
+def metric(api, name: str) -> float:
+    """Sum over all labels of one metric, as Prometheus would read it. 0 if there is none."""
+    lines = re.findall(rf"^{name}(?:{{.*}})? (\S+)$", api.get("/metrics").text, re.M)
+    return sum(map(float, lines))
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_a_score_that_is_not_finite_gives_no_decision(api, workspace, tmp_path, monkeypatch, caplog, value):
+    run(workspace)
+    assert api.get("/ready").status_code == 200  # the fault shows only after the model was taken
+    monkeypatch.setattr(serve.store, "_model", replace(serve.store._model, pipeline=Constant(value)))
+    path = tmp_path / "predictions.jsonl"
+    monkeypatch.setattr(serve, "PREDICTION_LOG", str(path))
+    kept_out = ("credit_risk_predictions_total", "credit_risk_score_count", "credit_risk_score_sum")
+    before = [metric(api, name) for name in kept_out]
+    invalid = metric(api, "credit_risk_invalid_scores_total")
+
+    response = api.post("/predict", json=SAFE)
+    assert response.status_code == 500
+    assert response.json() == {"detail": "no valid score, so no decision"}
+    assert metric(api, "credit_risk_invalid_scores_total") == invalid + 1
+    assert [metric(api, name) for name in kept_out] == before  # above all, no approval
+    assert not serve.recent_scores and not path.exists()
+    assert "model v1 gave a score that is not a finite number" in caplog.text
+    assert not [answer for answer in SAFE.values() if isinstance(answer, str) and answer in caplog.text]
+
+
+@pytest.fixture
+def nan_model(monkeypatch):
+    """nan_model("2") puts nan into the coefficients of the saved version 2 when it is loaded."""
+    load = serve.load_pipeline
+
+    def _nan_model(version: str) -> None:
+        def broken(uri):
+            pipeline = load(uri)
+            if uri.endswith(f"/{version}"):
+                pipeline["model"].coef_[:] = np.nan
+            return pipeline
+
+        monkeypatch.setattr(serve, "load_pipeline", broken)
+
+    return _nan_model
+
+
+def test_a_new_champion_without_a_valid_score_is_not_served(api, workspace, nan_model):
+    run(workspace), run(workspace)
+    assert api.get("/ready").json()["model_version"] == "1"
+    nan_model("2")
+    mlflow.MlflowClient().set_registered_model_alias(NAME, "champion", "2")
+    before = metric(api, "credit_risk_model_refresh_errors_total")
+    response = api.post("/predict", json=SAFE)
+    assert response.status_code == 200 and response.json()["model_version"] == "1"
+    assert metric(api, "credit_risk_model_refresh_errors_total") == before + 1
+
+
+def test_a_first_model_without_a_valid_score_is_not_ready(api, workspace, nan_model):
+    run(workspace)
+    nan_model("1")
+    assert api.get("/ready").status_code == 503
+    assert api.post("/predict", json=SAFE).status_code == 503
+
+
+def test_the_roll_back_command_of_the_readme(api, workspace, edit):
+    """Version 2 replaces version 1, then the command itself runs in a shell, next to the running API."""
+    edit("features.exclude", [*PROTECTED, "status"])
+    edit("gates.min_brier_skill", 0.0)
+    run(workspace)
+    edit("features.exclude", list(PROTECTED))
+    assert run(workspace)["promoted"]
+    assert api.post("/predict", json=SAFE).json()["model_version"] == "2"
+
+    readme = (ROOT / "README.md").read_text()
+    (command,) = re.findall(r"^MLFLOW_TRACKING_URI=.*set_registered_model_alias.*$", readme, re.M)
+    assert command.count("uv run python") == 1  # uv would build an environment, so this Python is used
+    subprocess.run(command.replace("uv run python", sys.executable), shell=True, check=True, timeout=60)
+    assert api.get("/ready").json()["model_version"] == "1"
+    assert api.post("/predict", json=SAFE).json()["model_version"] == "1"

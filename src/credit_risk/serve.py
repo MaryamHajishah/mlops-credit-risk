@@ -2,6 +2,7 @@
 
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -45,6 +46,7 @@ SCORE_PSI = Gauge("credit_risk_score_psi", f"PSI of the last {WINDOW} scores aga
 MODEL_INFO = Gauge("credit_risk_model_info", "1 for the model version being served", ["model_version"])
 REFRESH_ERRORS = Counter("credit_risk_model_refresh_errors_total", "Failed checks for a new champion")
 LOG_ERRORS = Counter("credit_risk_prediction_log_errors_total", "Predictions that could not be logged")
+INVALID_SCORES = Counter("credit_risk_invalid_scores_total", "Requests without a decision: score not finite")
 SCORE_PSI.set(float("nan"))  # unknown until there are enough scores
 
 recent_scores: deque[float] = deque(maxlen=WINDOW)
@@ -113,6 +115,20 @@ class LoadedModel:
     distributions: dict  # empty for models trained before they were stored: such a model gives no reasons
 
 
+class InvalidScore(ValueError):
+    """The model gave nan or an infinite number instead of a probability."""
+
+
+def score(model: LoadedModel, answers: dict) -> tuple[pd.DataFrame, float]:
+    """The model's inputs and the default probability. Every comparison with nan is false, so without this
+    check a nan would be below the threshold and become an approval."""
+    frame = pd.DataFrame([answers])[model.features]
+    probability = float(model.pipeline.predict_proba(frame)[0, 1])
+    if not math.isfinite(probability):
+        raise InvalidScore(f"model v{model.version} gave a score that is not a finite number")
+    return frame, probability
+
+
 def flavor(uri: str) -> dict:
     return Model.load(uri).flavors.get("sklearn", {})
 
@@ -124,7 +140,7 @@ def load_model(uri: str, version: str) -> LoadedModel:
         raise ValueError(f"model v{version} needs inputs this API does not collect")
     if flavor(uri).get("serialization_format") != "skops":
         raise ValueError(f"model v{version} is a pickle, which can run code when it is loaded")
-    return LoadedModel(
+    model = LoadedModel(
         version=version,
         run_id=model_run_id(uri),
         pipeline=load_pipeline(uri),
@@ -133,6 +149,8 @@ def load_model(uri: str, version: str) -> LoadedModel:
         reference=meta.get("reference", {}),
         distributions=meta.get("distributions", {}),
     )
+    score(model, Applicant(**EXAMPLE).model_dump())  # a model that fails here is never taken into service
+    return model
 
 
 class ModelStore:
@@ -221,7 +239,7 @@ class BodyLimit:
         return await self.app(scope, replay, send)
 
 
-app = FastAPI(title="credit-risk", version="0.6.0", lifespan=lifespan)
+app = FastAPI(title="credit-risk", version="1.0.0", lifespan=lifespan)
 app.add_middleware(BodyLimit)
 
 
@@ -261,10 +279,14 @@ def prometheus():
 @app.post("/predict")
 def predict(applicant: Applicant) -> Prediction:
     model = get_model()
-    with LATENCY.time():
-        frame = pd.DataFrame([applicant.model_dump()])[model.features]
-        probability = float(model.pipeline.predict_proba(frame)[0, 1])
-        why = reasons(model.pipeline, frame, model.distributions) if model.distributions else []
+    try:
+        with LATENCY.time():
+            frame, probability = score(model, applicant.model_dump())
+            why = reasons(model.pipeline, frame, model.distributions) if model.distributions else []
+    except InvalidScore as exc:
+        INVALID_SCORES.inc()
+        log.error("%s, so there is no decision", exc)
+        raise HTTPException(500, "no valid score, so no decision") from exc
     prediction = Prediction(
         request_id=str(uuid.uuid4()),
         default_probability=round(probability, 4),

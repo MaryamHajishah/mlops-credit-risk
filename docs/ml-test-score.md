@@ -1,6 +1,6 @@
 # ML Test Score
 
-An assessment of version 0.6.0 against the 28 tests of [The ML Test Score](https://research.google.com/pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf) (Breck, Cai, Nielsen, Salib and Sculley, 2017). The project made it itself on 25 December 2026. Nobody outside the project has checked it.
+An assessment of version 1.0.0 against the 28 tests of [The ML Test Score](https://research.google.com/pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf) (Breck, Cai, Nielsen, Salib and Sculley, 2017). The project made it itself on 25 December 2026. Nobody outside the project has checked it.
 
 ## How it is scored
 
@@ -50,7 +50,7 @@ The result is close. Model development is above 2 only because of the half point
 | Model 3: All hyperparameters have been tuned | not done | 0 | Only the fairness penalty is searched ([select.py](../src/credit_risk/select.py)). `C` and the settings of gradient boosting are fixed in [params.yaml](../params.yaml) |
 | Model 4: The impact of model staleness is known | not applicable | | It needs newer data with outcomes. All credits here are from 1973 to 1975 |
 | Model 5: A simpler model is not better | automated | 1 | Each run of `make pipeline`, in CI too, compares the base rate, logistic regression and gradient boosting, and takes the simplest that is good enough ([record 0019](decisions/0019-choose-the-candidate-by-cross-validation.md)) |
-| Model 6: Model quality is sufficient on important data slices | by hand | 0.5 | Each run computes predicted and observed risk by protected group, and a person compares them in [RESULTS.md](../RESULTS.md#approval-and-calibration-by-group-make-pipeline). The quality is not sufficient under 26: 0.342 predicted, 0.432 observed. Nothing judges this automatically, and slices such as purpose or amount are not measured |
+| Model 6: Model quality is sufficient on important data slices | by hand | 0.5 | Each run compares predicted and observed risk by protected group and publishes a warning ([record 0024](decisions/0024-warn-about-calibration-by-group.md)). It flags three of the six judged groups, among them applicants under 26: 0.342 predicted, 0.432 observed. The paper asks for all important slices. Slices by purpose, amount or duration are not measured, and no error is compared with that of the previous model, so this is not the full point. A person reads the results in [RESULTS.md](../RESULTS.md#calibration-warnings-make-pipeline) |
 | Model 7: The model is tested for considerations of inclusion | automated | 1 | Each run compares approval rates by group with a target of 0.80 and publishes a warning below it ([record 0021](decisions/0021-train-for-equal-opportunity-by-age.md)). There are two warnings at the moment. Sex cannot be tested with this data |
 
 ## ML infrastructure
@@ -62,8 +62,8 @@ The result is close. Model development is above 2 only because of the half point
 | Infra 3: The ML pipeline is integration tested | automated | 1 | CI runs it on the real data, from the download to answers from a Kubernetes cluster |
 | Infra 4: Model quality is validated before serving | automated | 1 | Gates on ranking, probabilities and cost, then a comparison with the champion ([test_train.py](../tests/test_train.py)) |
 | Infra 5: The model is debuggable | by hand | 0.5 | For one applicant, [explain.py](../src/credit_risk/explain.py) gives the effect of each answer on the log-odds, and [RESULTS.md](../RESULTS.md#reasons) works through an example. There is no tool that shows each step |
-| Infra 6: Models are canaried before serving | not done | 0 | CI loads the exact model into the image and scores a made-up applicant, which finds a model that does not fit the serving code. No model ever gets a small share of live traffic first |
-| Infra 7: Serving models can be rolled back | not done | 0 | The [README](../README.md#how-a-model-gets-released) has the command, but no test or record shows that anyone tried it |
+| Infra 6: Models are canaried before serving | not done | 0 | CI loads the exact model into the image and scores a made-up applicant, and the service does the same before it takes a new champion. Both find a model that does not fit the serving code. No model ever gets a small share of live traffic first |
+| Infra 7: Serving models can be rolled back | not done | 0 | Partly covered. CI runs the command of the [README](../README.md#how-a-model-gets-released) against a running API, which then serves version 1 again (`test_the_roll_back_command_of_the_readme` in [test_serve.py](../tests/test_serve.py)). The Kubernetes deployment uses an image with the model inside, which that command does not change. Going back to an earlier image was never tried, and the paper asks operators to practise |
 
 ## Monitoring
 
@@ -73,10 +73,10 @@ The result is close. Model development is above 2 only because of the half point
 | Monitor 2: Data invariants hold for inputs | automated | 1 | Training and the API check every row against the same schema. The API refuses what breaks it with a 422 |
 | Monitor 3: Training and serving are not skewed | by hand | 0.5 | The preprocessing is part of the model, so there is one code path. The inputs that a running API logged were compared with the training data once, by hand ([RESULTS.md](../RESULTS.md#drift)) |
 | Monitor 4: Models are not too stale | not done | 0 | Nothing reports the age of the served model |
-| Monitor 5: Models are numerically stable | not done | 0 | A fit that does not converge stops the run, and the API refuses infinite inputs. Nothing checks the coefficients or a score of nan |
+| Monitor 5: Models are numerically stable | not done | 0 | Partly covered. A fit with the penalty that does not converge stops the run. The API gives no decision on a nan or infinite score, counts it (`credit_risk_invalid_scores_total`) and does not take a model that gives one for a made-up applicant. The paper also asks for plausible bounds on the weights and for alerts during training, and there are none |
 | Monitor 6: Computing performance has not regressed | by hand | 0.5 | Response times before and after a change are in [RESULTS.md](../RESULTS.md#reasons). `/metrics` has a histogram of them, but no alert uses it |
 | Monitor 7: Prediction quality has not regressed | not applicable | | It needs repayment outcomes, which the project does not have |
 
 ## What would raise it
 
-In this order: a review by a second person (Model 1), a test of the roll back (Infra 7), a table of all 17 inputs (Data 2), and the age of the served model in `/metrics` (Monitor 4).
+In this order: a review by a second person (Model 1), a tried roll back of the deployed image (Infra 7), a table of all 17 inputs (Data 2), and the age of the served model in `/metrics` (Monitor 4).

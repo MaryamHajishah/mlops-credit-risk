@@ -5,6 +5,7 @@ import pytest
 from credit_risk.config import Costs, Gates
 from credit_risk.evaluate import (
     attribute_ratio,
+    calibration_warnings,
     cost_per_row,
     failed_gates,
     fairness_audit,
@@ -157,3 +158,29 @@ def test_a_warning_says_when_no_fairer_version_was_searched():
 def test_the_ratio_of_an_attribute_needs_every_group_to_be_judged():
     audit = pd.DataFrame({"attribute": ["age", "age", "x"], "ratio_if_good": [1.0, 0.7, np.nan]})
     assert attribute_ratio(audit, "age") == 0.7 and np.isnan(attribute_ratio(audit, "x"))
+
+
+def calibrated_audit(n: int, bad: int, predicted: float = 0.2) -> pd.DataFrame:
+    """An audit in which n applicants under 26 have `bad` bad outcomes. The 200 others fit exactly."""
+    frame = pd.DataFrame({"age": [20] * n + [40] * 200, "foreign_worker": "no"})
+    frame["personal_status_sex"] = "female: single"
+    y = [1] * bad + [0] * (n - bad) + [1] * 40 + [0] * 160
+    return fairness_audit(frame, y, [predicted] * n + [0.2] * 200, 0.5)
+
+
+@pytest.mark.parametrize(("bad", "side"), [(30, "above"), (10, "below")])
+def test_a_badly_calibrated_group_is_a_warning(bad, side):
+    warnings = [w for w in calibration_warnings(calibrated_audit(100, bad)) if w.startswith("age")]
+    # 0.1 away, and the standard error is sqrt(0.2 * 0.8 / 100) = 0.04
+    rate = f"observed bad rate {bad / 100:.3f} is 2.50 standard errors {side}"
+    assert warnings == [f"age under 26: {rate} the mean predicted risk 0.200"]
+
+
+def test_a_calibration_warning_needs_a_judged_group_and_a_clear_difference():
+    assert calibration_warnings(calibrated_audit(100, 20)) == []  # fits exactly
+    assert calibration_warnings(calibrated_audit(100, 27)) == []  # 1.75 standard errors
+    assert len(calibration_warnings(calibrated_audit(100, 28))) == 1  # 2.00
+    assert len(calibration_warnings(calibrated_audit(50, 25))) >= 1  # 50 applicants are enough
+    small = calibrated_audit(49, 49)  # everybody has a bad outcome, but there are only 49
+    assert not [w for w in calibration_warnings(small) if w.startswith("age")]
+    assert small.set_index("group").loc["under 26", ["standard_errors"]].isna().all()
