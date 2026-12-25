@@ -1,7 +1,7 @@
 """Put the released model into an empty registry as its champion, so that the next one has to beat it.
 
 The folder is /app/model of the published image, copied out by scripts/released_model.py after its signature
-was checked (record 0026). Only a changed `promotion.registered_model` may start without a champion. Every
+was checked (decision 2). Only a changed `promotion.registered_model` may start without a champion. Every
 other problem raises and stops the run: a missing or broken model must never look like "no champion yet".
 """
 

@@ -12,7 +12,7 @@ COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
-# Apply Debian package updates (security fixes included) at build: docs/decisions/0001-apply-debian-updates-at-image-build.md
+# Apply Debian package updates (security fixes included) at build. SECURITY.md says why
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 1000 --create-home app
 WORKDIR /app

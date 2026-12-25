@@ -2,7 +2,7 @@
 
 Each answer is replaced, one at a time, by every value of its distribution in the training data. The effect is
 the applicant's log-odds of default minus the average of the log-odds with the replaced values, weighted by
-their training shares (record 0020). This works for any model and costs one call to the model per request.
+their training shares (decision 7). This works for any model and costs one call to the model per request.
 
 On the log-odds scale, and only for a model that adds up its answers there and with answers taken as
 independent, that average is the coefficient times the distance from the mean, which is also the SHAP value.

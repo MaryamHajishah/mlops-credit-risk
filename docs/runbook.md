@@ -39,7 +39,7 @@ The script gives each image a tag made from its ID, so Kubernetes has to replace
 
 ## Check for drift
 
-This compares the latest 400 predictions of the latest roll-out with the training data. The log holds what applicants answered, and [nothing deletes it](api-security.md#personal-data-in-the-prediction-log).
+This compares the latest 400 predictions of the latest roll-out with the training data. The log holds what applicants answered, and [nothing deletes it](../SECURITY.md#prediction-log).
 
 ```bash
 PREDICTION_LOG=predictions.jsonl make serve                      # terminal 1

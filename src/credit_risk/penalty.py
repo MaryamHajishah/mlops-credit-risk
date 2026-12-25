@@ -2,7 +2,7 @@
 
 The loss is scikit-learn's, C * (sum of the log losses) + |coefficients|^2 / 2 with a free intercept, plus
 penalty * n * d^2 / 2. Here n is the number of training rows and d is the difference in mean log-odds of
-default between the two age groups, among good applicants only (record 0021).
+default between the two age groups, among good applicants only (decision 5).
 
 Age is used here, in training, and nowhere else. The result is an ordinary scikit-learn model of the other
 answers, so it is saved, checked and served like any other.

@@ -89,7 +89,7 @@ CODES: dict[str, dict[int, str]] = {
     "installment_rate": {1: ">= 35", 2: "25 <= x < 35", 3: "20 <= x < 25", 4: "< 20"},  # % of income
     "personal_status_sex": {
         1: "male: divorced/separated",
-        2: "female: non-single or male: single",  # so sex cannot be recovered: record 0018
+        2: "female: non-single or male: single",  # so sex cannot be recovered: decision 5
         3: "male: married/widowed",
         4: "female: single",
     },

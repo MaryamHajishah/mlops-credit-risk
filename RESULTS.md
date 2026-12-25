@@ -1,10 +1,8 @@
 # Results
 
-Measured on 24 and 25 December 2026 on a laptop and in a cloud sandbox. CI compares the tables marked `make pipeline` with its own run ([check_results.py](scripts/check_results.py)). The rest was measured by hand.
+Measured on 24 and 25 December 2026 on a laptop and in a cloud sandbox. CI compares the tables marked `make pipeline` with its own run ([check_results.py](scripts/check_results.py)). The rest was measured by hand, and figures marked "earlier" with a report that is no longer in the code. Its tables are at [commit 3dadbff](https://github.com/MaryamHajishah/mlops-credit-risk/blob/3dadbff/RESULTS.md).
 
 1,000 applicants, 30% bad, 200 held out (seed 42). Bad credits are oversampled, so no figure describes real applicants. Costs are per applicant: 5 for approving a bad one, 1 for reviewing a good one. A review of a bad applicant counts as free.
-
-Earlier versions: [v1.0.0](https://github.com/MaryamHajishah/mlops-credit-risk/blob/v1.0.0/RESULTS.md#old-and-new-data) has the earlier data, and [v1.1.0](https://github.com/MaryamHajishah/mlops-credit-risk/blob/v1.1.0/RESULTS.md#when-the-model-is-worth-using-make-audit) longer tables.
 
 ## Released models
 
@@ -28,11 +26,11 @@ v1 was released before CI made a comparison. A plain logistic regression without
 | Logistic regression | 0.558 | 0.010 | 0.022 | yes |
 | Gradient boosting | 0.548 | 0.000 | 0.000 |  |
 
-The simplest within one standard error of the best is chosen ([record 0019](docs/decisions/0019-choose-the-candidate-by-cross-validation.md)).
+The simplest within one standard error of the best is chosen.
 
 ## Penalty choice (`make pipeline`)
 
-On the same folds. The ratios are the lower approval rate of the two age groups divided by the higher ([record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md)).
+On the same folds. The ratios are the lower approval rate of the two age groups divided by the higher.
 
 | Penalty | Cost | Difference | Standard error | ROC AUC | Ratio by age | Ratio among good | Chosen |
 |---|---|---|---|---|---|---|---|
@@ -52,7 +50,7 @@ On the same folds. The ratios are the lower approval rate of the two age groups 
 
 A regression check: it shows whether a change broke something. These rows are not fresh evidence, because earlier versions scored all candidates on them.
 
-On them the penalty makes decisions more expensive: 0.670 against 0.570 without it. Over 50 random splits it costs 0.014 more on average (sd 0.040), and only this split reaches 0.10.
+On them the penalty makes decisions more expensive: 0.670 against 0.570 without it. Over 50 random splits the average difference was 0.014 (earlier).
 
 ## Saving over no model (`make pipeline`)
 
@@ -63,17 +61,16 @@ Against reviewing everyone, with a 95% interval. The last column is the share of
 | Training rows, out of fold | 0.143 | 0.064 | 0.217 | >0.99 |
 | Held-out rows | 0.030 | -0.175 | 0.215 | 0.62 |
 
-The share is not the probability that the saving is real. The training rows also chose the model and the penalty, so their figure flatters it ([record 0030](docs/decisions/0030-say-what-the-evidence-for-a-saving-is.md)). The held-out rows alone do not show that the model beats no model.
+The share is not the probability that the saving is real. The training rows also chose the model and the penalty, so their figure flatters it. With the whole selection repeated in outer folds, the saving was 0.121 (0.038 to 0.200, earlier). The held-out rows alone do not show that the model beats no model.
 
-## The whole selection in outer folds (`make audit`)
+## Cost by threshold
 
-The figures above come from the folds that made the choice. Here the whole selection is made again inside each of 5 outer training parts, for 3 seeds, and judged on training rows that it never saw. It takes about five minutes: `MLFLOW_TRACKING_URI=sqlite:///mlflow.db uv run python -m credit_risk.audit --nested`.
+Out-of-fold decisions for all 1,000 applicants, so the figures differ from those of the 200 held-out ones. `python -m credit_risk.audit --images docs/img` draws the chart.
 
-| Cost on unseen rows | Best policy without a model | Saving, with a 95% interval | Resamples with a saving |
-|---|---|---|---|
-| 0.579 | 0.700 | 0.121 (0.038 to 0.200) | >0.99 |
-
-The saving is smaller than the 0.143 above. The choice is not stable: penalty 0.3 won in 2 of the 15 parts, 0.1 and 1 in 4 each, 0.03 in 2, 0 in 1, and gradient boosting in 2. So this describes the procedure and not the released model, and it is still the same 800 people.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/cost-dark.svg">
+  <img alt="Cost per applicant by decision threshold. The usual 0.50 costs more than reviewing everyone, the threshold taken from the costs less." src="docs/img/cost-light.svg" width="640">
+</picture>
 
 ## Decisions by group (`make pipeline`)
 
@@ -92,20 +89,11 @@ Out-of-fold decisions on the training rows. "Good" and "Bad" are the applicants 
 
 Two ratios below 0.80 give a warning: under 26 (0.750), and "female: single" among good applicants (0.794 on 58 people, 0.856 without the penalty).
 
-What the penalty does by age, on the same folds:
-
-| Outcome | Age | People | Approved, no penalty | Approved, penalty 0.3 |
-|---|---|---|---|---|
-| good | under 26 | 83 | 0.400 | 0.428 |
-| good | 26 and over | 477 | 0.559 | 0.530 |
-| bad | under 26 | 63 | 0.119 | 0.171 |
-| bad | 26 and over | 177 | 0.168 | 0.136 |
-
-So more young applicants who repay get a credit, and more young ones who do not. Good applicants under 26 are approved at 0.807 of the rate of the older ones. This ratio has a direction, and its 95% interval is 0.61 to 1.01. It is 0.80 or more in 53% of the resamples, so the target is not shown to be met. The model is not refitted in them, so the real uncertainty is larger.
+Without the penalty, good applicants under 26 are approved at 0.400 and bad ones at 0.119. So with it more young applicants who repay get a credit, and more young ones who do not. The 95% interval of the 0.807 was 0.61 to 1.01 (earlier), so the target of 0.80 is not shown to be met.
 
 ## Calibration by group (`make pipeline`)
 
-A warning means more than 1.96 standard errors between observed and predicted risk ([record 0024](docs/decisions/0024-warn-about-calibration-by-group.md)).
+A warning means more than 1.96 standard errors between observed and predicted risk.
 
 | Group | Size | Predicted | Observed | Standard errors | Warning |
 |---|---|---|---|---|---|
@@ -125,68 +113,6 @@ About one well calibrated group in twenty is flagged by chance. The groups overl
 The example applicant gets 0.0818 and `approve`. Its risk-raising factors are account status (0.0262), number of credits (0.0242) and property (0.0105). Each number is how much the probability rises with that answer alone, compared with the average applicant. They do not add up to the score, and they are not causes.
 
 In version 1.1.0 the median response took 13.5 to 14.0 ms on a busy laptop.
-
-## Decision policies (`make audit`)
-
-On the held-out rows, approving everyone costs 1.500 and reviewing everyone 0.700. The released model costs 0.670 at 1/6 and 0.900 at 0.50, where it approves 33 of the 60 bad applicants.
-
-The chart uses out-of-fold decisions for all 1,000 applicants, so its figures differ from those of the 200 held-out ones.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/cost-dark.svg">
-  <img alt="Cost per applicant by decision threshold. The usual 0.50 costs more than reviewing everyone, the threshold taken from the costs less." src="docs/img/cost-light.svg" width="640">
-</picture>
-
-Over 50 random splits the mean cost is 0.588 at 1/6 and 0.941 at 0.50. 1/6 beat 0.50 in all 50 and reviewing everyone in 48. The splits overlap, so this is not a significance test.
-
-## When the model is worth using (`make audit`)
-
-The costs assume that a review of a bad applicant is free and that the reviewer never errs ([record 0027](docs/decisions/0027-say-what-a-review-is-assumed-to-cost.md)). Here a review costs `r` in staff time, and `g` more for a good applicant (`g = 1`, `r = 0` is the cost matrix). The last column moves the threshold to the one that fits those costs, `(r + g) / (5 + g)`:
-
-| g | r | Model at 1/6 | Review everyone | Approve everyone | Model at the matching threshold |
-|---|---|---|---|---|---|
-| 0 | 0.5 | 0.516 | 0.500 | 1.500 | 0.472 |
-| 0 | 1 | 0.814 | 1.000 | 1.500 | 0.828 |
-| 1 | 0 | 0.557 | 0.700 | 1.500 | 0.557 |
-| 1 | 1 | 1.153 | 1.700 | 1.500 | 1.101 |
-
-At the frozen threshold of 1/6 the model beats reviewing everyone if `0.36 * g + 0.40 * r > 0.22`. With `g = 0` that means `r > 0.54`. This limit belongs to that threshold: at `r = 0.5` a threshold of 0.10 costs 0.472 and does beat it.
-
-The same decisions at other shares of bad applicants. "Corrected" adjusts the probabilities to that share, which the service does not do.
-
-| Bad | Model at 1/6 | Corrected | Review everyone | Approve everyone |
-|---|---|---|---|---|
-| 30% | 0.557 | 0.557 | 0.700 | 1.500 |
-| 10% | 0.509 | 0.399 | 0.900 | 0.500 |
-| 5% | 0.497 | 0.236 | 0.950 | 0.250 |
-| 2% | 0.490 | 0.104 | 0.980 | 0.100 |
-
-Below about 10% the released threshold is worse than approving everyone. At 2% even the correction does not help.
-
-## What the 14 other answers buy (`make audit`)
-
-Account status, duration and credit history alone make a model too. Here all four versions may send the same 116 of 200 applicants to review, over 50 overlapping random splits:
-
-| Version | Cost | Bad approved of 200 | Good approved, under 26 divided by the others |
-|---|---|---|---|
-| 17 answers, penalty 0.3 (released) | 0.588 | 10.3 | 0.897 |
-| 17 answers, no penalty | 0.575 | 9.8 | 0.782 |
-| 3 answers, penalty 0.3 | 0.571 | 9.7 | 0.754 |
-| 3 answers, no penalty | 0.586 | 10.2 | 0.693 |
-
-With equal work the released version costs the most of the four, and its gap by age is the smallest. That smaller gap is the reason for the other 14 answers, and not a lower cost. The three answers were picked after the data had been seen, and the number of reviews comes from the fixed split, so this table explains and does not choose.
-
-## What each answer adds (`make audit`)
-
-Ten of the 17 answers can be left out, one at a time, without a higher cost. No single one changes it by more than 0.030.
-
-Account status, duration and credit history alone cost 0.566, but the ratio by age among good applicants falls from 0.715 (0.718 above, by a fit with another tolerance) to 0.590. They were picked after seeing the data: optimistic. [All 17 answers](https://github.com/MaryamHajishah/mlops-credit-risk/blob/v1.1.0/RESULTS.md#what-each-answer-adds-make-audit).
-
-## Protected attributes (`make audit`)
-
-Without them, cross-validated ROC AUC falls from 0.776 to 0.770 (sd 0.028), and with the penalty to 0.762 (sd 0.027).
-
-The ratio by age depends on the sample: on all 1,000 applicants it is 0.852, and 0.925 among good ones.
 
 ## Drift
 

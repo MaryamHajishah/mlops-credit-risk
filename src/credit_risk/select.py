@@ -2,11 +2,11 @@
 
 Every candidate is scored on the same folds, and each applicant's cost is averaged over the repeats. The best
 candidate has the lowest mean cost. The simplest one whose mean paired difference to the best is at most one
-standard error of that difference is chosen (record 0019).
+standard error of that difference is chosen (decision 4).
 
 If that is the logistic regression, the penalties for equal opportunity by age are compared on the same folds.
 Among those within one standard error of the cheapest, the smallest one that reaches the target ratio among
-good applicants is chosen, or else the one with the highest ratio (record 0021).
+good applicants is chosen, or else the one with the highest ratio (decision 5).
 
 The repeats score the same applicants again, so 50 folds are not 50 independent results. The standard error
 is therefore taken over applicants, after averaging, and not over folds.

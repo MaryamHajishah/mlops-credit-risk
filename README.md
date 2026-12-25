@@ -1,6 +1,6 @@
 # Releasing a model safely
 
-A rejected credit model once appeared in this pipeline's release report. This demo makes a challenger lose, then checks that the exported model, the API and the audit all identify the same winner. The service recommends approval or review. It has no review queue and is unsuitable for lending.
+A rejected credit model once appeared in this pipeline's release report. This demo makes one challenger lose and another win. Each time it checks that the exported model, the API and the audit all identify the same winner. The service recommends approval or review. It has no review queue and is unsuitable for lending.
 
 You need [uv](https://docs.astral.sh/uv/), git and make:
 
@@ -10,16 +10,24 @@ make install demo
 ```
 
 ```text
-                  challenger: REFUSED                 winner: stays released
-version           v2                                  v1
-held-out cost     0.517                               0.167
-bad approved      6 of 36                             0 of 36
+2. A challenger, without the answer `status`, tries to replace it.
+                     challenger: REFUSED                 winner: stays released
+   version           v2                                  v1
+   held-out cost     0.425                               0.275
 
-does not beat champion v1: saves -0.350 per applicant, in 0.00 of the resamples (needs 0.90)
-Export, manifest, audit and live API name the same winner. 120 of 120 live decisions match.
+   does not beat champion v1: saves -0.150 per applicant, in 0.01 of the resamples (needs 0.90)
+   Export, manifest, audit and live API name the same winner. 120 of 120 live decisions match.
+
+3. Another challenger, with every answer and not held back, tries the same.
+                     before: REPLACED                    challenger: ACCEPTED
+   version           v1                                  v3
+   held-out cost     0.275                               0.167
+
+   beats champion v1: saves +0.108 per applicant, in 1.00 of the resamples (needs 0.90)
+   Export, manifest, audit and live API name the same winner. 120 of 120 live decisions match.
 ```
 
-The applicants are made up. Nothing is downloaded except the Python packages, and the command fails if anything disagrees.
+The applicants are made up. Nothing is downloaded except the Python packages, and the command fails if anything disagrees. `make faults` then puts ten repaired faults back, one at a time, and fails if the tests miss one.
 
 [![CI](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml)
 
@@ -47,7 +55,7 @@ curl -s localhost:8000/predict -H 'content-type: application/json' -d @src/credi
 
 For this made-up applicant, version 1 of the model answers `approve` with a default probability of 0.0818, under the threshold of 1/6. Its `model_run_id` is `f29262edbef64e3297861a7735b272b4`. An answer that the model never saw in training, such as the purpose `education`, goes to `review`.
 
-**Keep it on your own computer.** It has no login, no rate limit and no encryption ([API security](docs/api-security.md)).
+**Keep it on your own computer.** It has no login, no rate limit and no encryption ([security](SECURITY.md)).
 
 ## What it is worth
 
@@ -59,6 +67,6 @@ The data is 1,000 German loans from 1973 to 1975, with far more bad ones than in
 
 ## More
 
-[Results](RESULTS.md) · [Model card](MODEL_CARD.md) · [Data](docs/datasheet.md) · [Decisions](docs/decisions/README.md) · [Goals, including those not met](docs/standards.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Results](RESULTS.md) · [Model card](MODEL_CARD.md) · [Decisions](docs/decisions.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 Code: [MIT](LICENSE). Data: [South German Credit](https://doi.org/10.24432/C5X89F), CC BY 4.0, downloaded by `make data` and not included.
