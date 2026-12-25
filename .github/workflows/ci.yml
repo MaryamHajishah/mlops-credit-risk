@@ -160,6 +160,23 @@ jobs:
         with: {name: sbom, path: sbom.cdx.json, if-no-files-found: error}
       - name: Run the image and check it from outside
         run: make smoke
+      # The command that visitors copy. The new image gets the published name on this machine only, so docker
+      # does not download the released one, and the comparison of the two IDs shows that it did not.
+      - name: Run the image with the docker command of the README
+        run: |
+          command=$(grep '^docker run ' README.md)
+          echo "$command"
+          test "$(wc -l <<< "$command")" = 1
+          docker tag "$IMAGE" "ghcr.io/${GITHUB_REPOSITORY,,}:latest"
+          bash -c "$command" &
+          python3 scripts/smoke.py http://localhost:8000
+          curl --fail --silent --show-error http://localhost:8000/docs | grep -F 'swagger-ui'
+          box=$(docker ps --quiet --filter publish=8000)
+          running=$(docker inspect --format '{{.Image}}' "$box")
+          built=$(docker image inspect --format '{{.Id}}' "$IMAGE")
+          echo "running $running, built $built"
+          test "$running" = "$built"
+          docker stop "$box"
       - name: Deploy to a Kubernetes cluster (kind) and check it from outside
         run: |
           make kind
