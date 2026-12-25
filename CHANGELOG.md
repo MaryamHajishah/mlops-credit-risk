@@ -33,7 +33,7 @@ An outside review found that a refused model could appear in the report about th
 - The drift report looks at the latest 400 predictions of the latest roll-out. It tells no drift, watch, act, too few and error apart.
 - An export is complete and checked before it replaces the earlier one. Name and alias come from `params.yaml` in every command.
 - The check of RESULTS.md defines headers and precision itself, and can write the tables.
-- The README is 500 words. It had 3,688 in version 1.1.0. Each fact has one home, and longer tables are at the tag `v1.1.0`.
+- The README has 512 words. It had 3,688 in version 1.1.0. Each fact has one home, and longer tables are at the tag `v1.1.0`.
 - The figure behind the cost gates is called the share of resamples, not a confidence ([record 0030](docs/decisions/0030-say-what-the-evidence-for-a-saving-is.md) supersedes 0028). No gate or limit changes.
 - NumPy and SciPy are declared as dependencies. No version changes.
 - The metric `pr_auc` in MLflow is now `average_precision`, which is what it always was.
