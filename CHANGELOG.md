@@ -6,6 +6,30 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-25
+
+The first version with a stable interface: the request and response of `/predict`, the metric names, the keys of `params.yaml`, the `make` targets and the model format change incompatibly only with a new major version ([record 0025](docs/decisions/0025-promise-stable-interfaces-from-1-0-0.md)). It is still a demonstration and not fit for real lending. The released model and its results are those of 0.6.0, and no dependency changed.
+
+### Added
+
+- A warning when the observed bad rate of a judged group is more than 1.96 standard errors from its mean predicted risk, in the output of the run, its MLflow tags and the job summary. It flags three groups at the moment and never blocks a release ([record 0024](docs/decisions/0024-warn-about-calibration-by-group.md)).
+- The metric `credit_risk_invalid_scores_total`.
+- A test that runs the roll back command of the README against a running API.
+- CodeQL analyses the Python code and the workflows on pull requests, on `main` and weekly.
+- SECURITY.md assesses the first Scorecard results and a known vulnerability in Pillow, which is not in the image.
+
+### Changed
+
+- A model that gives no finite score for a made-up applicant is not taken into service. The old model keeps serving, or `/ready` answers 503 if there is none.
+- The README starts with what the project does, what it found and what it is not.
+
+### Fixed
+
+- A score of nan or minus infinity became the decision `approve`, and plus infinity became `review`. `/predict` now answers with a 500 and no decision, and the score stays out of the other metrics and the prediction log.
+- The README says that its roll back command does not change an image, which has its model inside.
+- The datasheet says that age is also used in training. It said that protected attributes are used only for the audit.
+- SECURITY.md and the README say that Dependabot proposes direct dependencies only.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added
@@ -161,7 +185,8 @@ Versions 0.1.0 and 0.2.0 were never tagged. Their entries were written afterward
 - Data validation, training with MLflow tracking, a gate on ROC AUC and a model registry with a `champion` alias.
 - A FastAPI service that serves the champion, a Dockerfile, tests on synthetic data and a CI workflow.
 
-[Unreleased]: https://github.com/MaryamHajishah/mlops-credit-risk/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/MaryamHajishah/mlops-credit-risk/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v1.0.0
 [0.6.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.6.0
 [0.5.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.5.0
 [0.4.0]: https://github.com/MaryamHajishah/mlops-credit-risk/releases/tag/v0.4.0
