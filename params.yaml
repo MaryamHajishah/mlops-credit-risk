@@ -26,6 +26,7 @@ gates:                        # a model that fails any gate is logged but never 
   min_roc_auc: 0.70           # it ranks applicants better than this
   min_brier_skill: 0.10       # its probabilities beat always predicting the base rate
                               # it must also cost less than approving everyone and reviewing everyone
+  min_saving_confidence: 0.90 # bootstrap confidence of that saving, out of fold on the training rows
 
 fairness:                     # for a logistic regression, on the same folds as the selection
   attribute: age              # used in training only: the model never gets it as an input

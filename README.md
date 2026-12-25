@@ -4,6 +4,7 @@ Estimates from past loans how likely an applicant is not to repay, and replaces 
 
 - **What it does:** it trains a model on 1,000 German loans from 1973 to 1975, tests it, runs it as a web service and watches it for change. The service approves an application or sends it to a person. It never refuses anyone.
 - **What it found:** sending an application to a person only when its risk is above 50% costs more than having a person review all of them. A limit taken from the costs, 1/6, is cheaper, but on the 200 test applicants only just: 0.670 per applicant against 0.700. Applicants under 26 are approved less often, and their risk is underestimated.
+- **When not to use it:** the costs hide an assumption: a review of a bad applicant is counted as free, and the reviewer never errs. If a review costs only staff time, the model beats reviewing everyone only when that time costs more than 0.54, or 11% of the loss from one bad loan. At a realistic share of bad loans, such as 5%, the released threshold would be worse than approving everyone (0.50 per applicant against 0.25). [Both tables](RESULTS.md#when-the-model-is-worth-using-make-audit).
 - **What it is not:** a system for real lending. It is a demonstration on old data, and the service has no access control.
 
 [![CI](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml)
@@ -27,10 +28,12 @@ The costs come with the dataset: approving an applicant who defaults costs 5, se
 | Claim | Measured | Where to check |
 |---|---|---|
 | The decision threshold comes from the costs | 0.670 per applicant at 1/6, 0.900 at 0.50, 0.700 with no model. Over 50 random splits: 0.588, 0.941 and 0.700 | `make audit` |
+| The model is cheaper than no model, with evidence | confidence above 0.99 out of fold on the training rows, 0.90 needed. The 200 held-out rows alone give 0.62 | `make pipeline`, [record 0028](docs/decisions/0028-require-evidence-that-the-model-beats-no-model.md) |
 | The model is chosen without the held-out rows | cross-validated cost 0.558 for logistic regression and 0.548 for gradient boosting, a difference inside one standard error (0.022), so the simpler one is chosen | `make pipeline`, [test_select.py](tests/test_select.py) |
-| A model without skill is never registered | baseline rejected by three gates (ROC AUC, Brier skill, cost) | `uv run python -m credit_risk.train --model baseline` |
+| A model without skill is never registered | baseline rejected by all four gates (ROC AUC, Brier skill, cost, evidence for the saving) | `uv run python -m credit_risk.train --model baseline` |
 | A challenger needs evidence | the champion's configuration trained again: bootstrap confidence 0.00, 0.90 needed | `make pipeline` a second time |
-| Training looks for a fairer model of equal cost | good applicants under 26 are approved at 0.81 of the rate of the others, up from 0.72, at the same cross-validated cost. The ratio among all applicants is 0.75, which is a warning | `make pipeline`, [record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md) |
+| CI compares with the model that is really released | the champion comes out of the published image, after its signature is checked. A refused model leaves the image's model as it was, byte for byte | `train` in [ci.yml](.github/workflows/ci.yml), [test_restore.py](tests/test_restore.py) |
+| Training looks for a fairer model of equal cost | good applicants under 26 are approved at a measured 0.81 of the rate of the others, up from 0.72, at the same cross-validated cost. The 95% interval is 0.61 to 1.01, so the target of 0.80 is not shown to be met. The ratio among all applicants is 0.75, which is a warning | `make pipeline`, [record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md) |
 | A registry outage cannot promote a model | the run fails and the champion stays | [test_train.py](tests/test_train.py) |
 | Protected attributes stay out | dropping them costs 0.006 cross-validated ROC AUC, inside the noise. Age is used in training only, to narrow the gap | `make audit`, [model card](MODEL_CARD.md) |
 | Invalid input is refused | 422 for an unknown category, a number out of range, infinity or a protected attribute, 413 for a body over 16 KiB | [test_serve.py](tests/test_serve.py) |
@@ -66,6 +69,7 @@ penalty  cost  difference  standard_error  roc_auc  ratio  ratio_if_good chosen
       1 0.568       0.013           0.008    0.764  0.773          0.818
 logistic_regression: promoted. first model to pass the gates
   roc_auc 0.736  brier_skill 0.148  cost 0.670 (no model: 0.700)
+  saving over no model: 0.143 out of fold (confidence 1.00), 0.030 held out (confidence 0.62)
   warning: age under 26: approval ratio among applicants 0.750 is below the target 0.80
   warning: personal_status female: single: approval ratio among good applicants 0.794 is below the target 0.80
   warning: age under 26: observed bad rate 0.432 is 2.27 standard errors above the mean predicted risk 0.342
@@ -109,13 +113,13 @@ flowchart LR
 
 **Model choice.** Three candidates are compared by 5-fold cross-validation repeated 10 times, on the 800 training rows only. The simplest one whose cost is within one standard error of the lowest is chosen, and only that one is trained and released. The 200 held-out rows are used once per release, for the gates and against the champion ([record 0019](docs/decisions/0019-choose-the-candidate-by-cross-validation.md)).
 
-**Gates.** ROC AUC of at least 0.70, probabilities at least 10% better than the base rate (Brier skill), and a lower cost than both approving everyone and reviewing everyone. Failed runs stay visible in MLflow.
+**Gates.** ROC AUC of at least 0.70, probabilities at least 10% better than the base rate (Brier skill), and a lower cost than both approving everyone and reviewing everyone. On the training rows, out of fold, a bootstrap must also give at least 0.90 confidence in that saving ([record 0028](docs/decisions/0028-require-evidence-that-the-model-beats-no-model.md)). Failed runs stay visible in MLflow.
 
-**Fairness.** Plain logistic regression approves good applicants under 26 less often than other good applicants. So a penalty on that gap is tried at five strengths, on the same training folds. Among the versions within one standard error of the cheapest, the smallest penalty that brings the ratio to 0.80 is used. Age enters this step of the training only. It is not an input of the model, and the API refuses it ([record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md)).
+**Fairness.** Plain logistic regression approves good applicants under 26 less often than other good applicants. So a penalty on that gap is tried at five strengths, on the same training folds. Among the versions within one standard error of the cheapest, the smallest penalty with a measured ratio of 0.80 or more is used. That ratio is 0.807, with a 95% interval of 0.61 to 1.01. Age enters this step of the training only. It is not an input of the model, and the API refuses it ([record 0021](docs/decisions/0021-train-for-equal-opportunity-by-age.md)).
 
 **Warnings.** Each run warns about an approval ratio below 0.80, and about a group whose observed bad rate is more than 1.96 standard errors from its mean predicted risk. The second test flags about one well calibrated group in twenty by chance ([record 0024](docs/decisions/0024-warn-about-calibration-by-group.md)). Warnings go to the output, the MLflow tags and the job summary, and never block a release. Groups under 50 are shown, never judged.
 
-**Promotion.** The champion is loaded and scored again on the same held-out rows as the challenger. A paired bootstrap over those rows gives the probability that the challenger costs less. The alias moves at 0.90 or more. A tie is not an improvement, so retraining the same model changes nothing.
+**Promotion.** The champion is loaded and scored again on the same held-out rows as the challenger. A paired bootstrap over those rows gives the probability that the challenger costs less. The alias moves at 0.90 or more. A tie is not an improvement, so retraining the same model changes nothing. On a laptop the champion is the one in the local registry. In CI it is the model of the published image, whose signature is checked first. If it is missing, unsigned or unreadable, the run stops ([record 0026](docs/decisions/0026-restore-the-champion-from-the-released-image.md)).
 
 **Roll back.** Versions are kept, so an API that reads from the registry goes back with one command, which a test runs:
 
@@ -168,10 +172,10 @@ drift: duration, amount. Check the source data, then retrain.
 
 | Job | What it does | What it blocks |
 |---|---|---|
-| `test` | ruff, zizmor on the workflows, 180 tests on synthetic data with a private MLflow backend, coverage of at least 85% | a broken rule or an untested one, an unpinned action |
-| `train` | downloads the data, chooses one of three candidates and a penalty, trains the model, exports the champion and scores the example stored with it, writes both choices, the release, the warnings and the approval rates by group to the job summary, and compares them with RESULTS.md | changed data, a number that differs from RESULTS.md, a model that fails its gates, a model that cannot score its own example |
+| `test` | ruff, zizmor on the workflows, 231 tests on synthetic data with a private MLflow backend, coverage of at least 85% | a broken rule or an untested one, an unpinned action |
+| `train` | takes the released model out of the published image after checking its signature, downloads the data, chooses one of three candidates and a penalty, trains the model, compares it with the released one, exports the winner and scores the example stored with it, writes both choices, the release, the warnings and the approval rates by group to the job summary, and compares them with RESULTS.md | a released model that is missing, unsigned or unreadable, changed data, a number or a decision that differs from RESULTS.md, a model that cannot score its own example |
 | `image` | builds the image with the champion inside, scans it with Trivy, writes an SBOM, runs it, deploys it to a kind cluster, calls it from outside, sends the cluster a privileged pod | a HIGH or CRITICAL vulnerability that an update would fix, an image that builds but cannot serve, a namespace that accepts the privileged pod |
-| publish | on `main`, pushes the image that passed these checks (it is not rebuilt), waits until the registry returns its digest and signs its build provenance and SBOM | |
+| publish | on `main`, pushes the image that passed these checks (it is not rebuilt), waits until the registry returns its digest, signs its build provenance and SBOM, and then moves the tag `latest` to it | |
 | `scorecard` | weekly and on `main`, runs the [OpenSSF Scorecard](https://github.com/ossf/scorecard) checks and uploads the results to code scanning | |
 | `codeql` | on pull requests, weekly and on `main`, searches the Python code and the workflows for security problems | nothing: a person reads the findings |
 
@@ -211,11 +215,12 @@ gh attestation verify oci://ghcr.io/maryamhajishah/mlops-credit-risk:latest -R M
 - 1,000 rows from 1973 to 1975: enough to exercise the pipeline, too few and too old to lend with.
 - Bad credits are heavily oversampled. The 30% base rate and the predicted probabilities do not describe real applicants, and the 1/6 threshold is right only for a population like this sample.
 - The 200 held-out rows are not fresh evidence. Earlier versions of this project scored all three candidates on them, and every release uses the same rows again.
-- Applicants under 26 are still approved less often (ratio 0.75). The penalty was chosen on 83 good applicants under 26, so the ratios are uncertain. Using age in training is a legal question for a real lender.
+- Applicants under 26 are still approved less often (ratio 0.75). The penalty was chosen on 83 good applicants under 26, so the ratios are uncertain: the 0.807 among good applicants has a 95% interval of 0.61 to 1.01. Using age in training is a legal question for a real lender.
 - Predicted and observed risk do not fit in three of the six judged groups: it is underestimated under 26 (0.342 against 0.432) and for one code of personal status, and overestimated for married or widowed men ([results](RESULTS.md#calibration-warnings-make-pipeline)).
-- On the 200 held-out rows the penalty makes decisions more expensive: 0.670 per applicant against 0.570 without it. Over 50 random splits the average difference is 0.014. This model would not replace a champion without the penalty.
+- On the 200 held-out rows the penalty makes decisions more expensive: 0.670 per applicant against 0.570 without it. Over 50 random splits the average difference is 0.014. This model would not replace a champion without the penalty. It was released before CI compared a new model with the released one.
 - Groups under 50, such as foreign workers, are not judged. The data cannot tell the sexes apart, so nothing here shows whether decisions differ by sex ([record 0018](docs/decisions/0018-audit-only-groups-the-data-can-recover.md)).
-- The registry in CI starts empty on every run. A comparison across releases needs a tracking server. Retraining is started by a person.
+- A model trained by hand with `--model` skips the search for a fairer version. It can be cheaper, and could then replace the champion in a local registry. CI does not use that option.
+- The first pull request after a promotion has to update the outcome in RESULTS.md. Retraining is started by a person.
 - No authentication, rate limit or TLS on the API, and no gateway here that adds them.
 - The [ML Test Score](docs/ml-test-score.md) is 2.5. No second person reviews the code, and nothing reports the age of the served model.
 - Drift is measured on inputs and scores. Without repayment outcomes, a change in their relation to default goes unseen.
@@ -225,9 +230,9 @@ gh attestation verify oci://ghcr.io/maryamhajishah/mlops-credit-risk:latest -R M
 
 ```text
 params.yaml        every setting that changes a run
-src/credit_risk/   schema, data, validate, config, select, train, penalty, evaluate, explain, registry, export, serve, monitor, audit
+src/credit_risk/   schema, data, validate, config, select, train, penalty, evaluate, explain, registry, restore, export, serve, monitor, audit
 tests/             synthetic data, no network
-scripts/           smoke test, check of RESULTS.md and traffic generator
+scripts/           smoke test, the released model for CI, check of RESULTS.md and traffic generator
 deploy/k8s.yaml    Namespace, Deployment, Service, PodDisruptionBudget
 docs/              standards and goals, ML Test Score, API security, datasheet, decision records, chart
 .github/           CI, CodeQL and Scorecard workflows, Dependabot and pull request template

@@ -1,5 +1,7 @@
-"""Check the decision rule: what each policy costs, how stable that is, what the protected columns add."""
+"""Check the decision rule: what each policy costs, when the model is worth using, how certain that is, and
+what the protected columns and each answer add."""
 
+import argparse
 from pathlib import Path
 
 import matplotlib
@@ -23,6 +25,11 @@ from .schema import COLUMNS, POSITIVE, TARGET
 from .train import build_model, chosen_model, fitter, load_split
 
 SPLITS = 50
+RESAMPLES = 5000
+STAFF = (0, 0.1, 0.25, 0.5, 1)  # r: staff time for one review, whoever the applicant is
+EXTRA = (0, 1)  # g: what a review costs on top for a good applicant. The cost matrix has r = 0 and g = 1
+BAD_SHARES = (0.30, 0.10, 0.05, 0.02)
+THREE = ["status", "duration", "credit_history"]  # picked after the data had been seen (record 0027)
 # Text, muted text, grid, line, and the GitHub page colour used for the ring around a marker.
 THEMES = {
     "light": ("#0b0b0b", "#52514e", "#e1e0d9", "#2a78d6", "#ffffff"),
@@ -56,6 +63,83 @@ def policies(cfg: Config, split, features: list[str], penalty) -> pd.DataFrame:
             "bad approved": f"{(approved & (y == 1)).sum()} of {y.sum()}",
         }
     return pd.DataFrame(rows).T
+
+
+def policy_cost(y, approved, loss: float, r: float, g: float, bad_share: float | None = None) -> float:
+    """Cost per applicant when a review costs r, and g more for a good applicant. `approved` is the share of
+    the repeats in which each applicant is approved. The rows are reweighted if `bad_share` is given."""
+    bad = np.asarray(y) == 1
+    cost = approved * loss * bad + (1 - approved) * (r + g * ~bad)
+    if bad_share is None:
+        return float(cost.mean())
+    return float(bad_share * cost[bad].mean() + (1 - bad_share) * cost[~bad].mean())
+
+
+def corrected(proba, sample_share: float, bad_share: float) -> np.ndarray:
+    """Probabilities for a population with another share of bad applicants (record 0027)."""
+    ratio = bad_share / (1 - bad_share) / (sample_share / (1 - sample_share))
+    return proba * ratio / (proba * ratio + 1 - proba)
+
+
+def review_costs(cfg: Config, y, proba) -> tuple[pd.DataFrame, str]:
+    """The released decisions against the two policies without a model, for other costs of a review."""
+    approved, loss = (proba < cfg.costs.threshold).mean(axis=1), cfg.costs.false_approve
+    nobody, everybody = np.zeros(len(y)), np.ones(len(y))
+    policies = {"released model": approved, "review everyone": nobody, "approve everyone": everybody}
+    rows = {
+        (g, r): {name: policy_cost(y, share, loss, r, g) for name, share in policies.items()}
+        for g in EXTRA
+        for r in STAFF
+    }
+    table = pd.DataFrame(rows).T.rename_axis(["g", "r"])
+    table["cheapest"] = table.idxmin(axis=1)
+    # Approving instead of reviewing saves r for everyone and g for a good one, and loses the bad loans.
+    per_r, per_g = approved.mean(), (approved * (np.asarray(y) == 0)).mean()
+    lost = loss * (approved * (np.asarray(y) == 1)).mean()
+    limit = lost / per_r
+    text = (
+        f"cheaper than reviewing everyone if {per_g:.2f} * g + {per_r:.2f} * r > {lost:.2f}. "
+        f"With g = 0 that is r > {limit:.2f}, or {limit / loss:.0%} of the loss from one bad loan"
+    )
+    return table, text
+
+
+def base_rates(cfg: Config, y, proba) -> pd.DataFrame:
+    """The same policies, with the costs of the matrix, for other shares of bad applicants."""
+    cut, costs, rows = cfg.costs.threshold, cfg.costs, {}
+    for share in BAD_SHARES:
+        after = corrected(proba, float(np.mean(y)), share)
+        policies = {
+            "released model": (proba < cut).mean(axis=1),
+            "with corrected probabilities": (after < cut).mean(axis=1),
+            "review everyone": np.zeros(len(y)),
+            "approve everyone": np.ones(len(y)),
+        }
+        rows[f"{share:.0%} bad"] = {
+            name: policy_cost(y, approved, costs.false_approve, 0, costs.false_review, share)
+            for name, approved in policies.items()
+        }
+    return pd.DataFrame(rows).T
+
+
+def ratio_interval(applicants, y, proba, threshold: float, target: float, seed: int = 0) -> dict[str, float]:
+    """Approval rate of good applicants under 26 divided by that of the other good ones, with a 95% bootstrap
+    interval. It resamples applicants and does not refit the model, so the real uncertainty is larger."""
+    approved = (proba < threshold).mean(axis=1)
+    young, good = (applicants["age"] < YOUNG).to_numpy(), np.asarray(y) == 0
+    rows = np.random.default_rng(seed).integers(0, len(good), size=(RESAMPLES, len(good)))
+
+    def ratio(rows):
+        rates = [
+            (approved * member)[rows].sum(axis=-1) / member[rows].sum(axis=-1)
+            for member in (good & young, good & ~young)
+        ]
+        return rates[0] / rates[1]
+
+    drawn = ratio(rows)
+    low, high = np.percentile(drawn, [2.5, 97.5])
+    measured = float(ratio(np.arange(len(good))))
+    return {"ratio": measured, "low": low, "high": high, "target or more": float((drawn >= target).mean())}
 
 
 def stability(cfg: Config, X, y, features: list[str], penalty) -> pd.Series:
@@ -119,20 +203,24 @@ def reweighed(cfg: Config, applicants, features: list[str]):
     return fit
 
 
-def alternatives(cfg: Config, X, y, features: list[str]) -> pd.DataFrame:
-    """Other ways to narrow the gap, on the training rows and folds of the model choice (record 0021)."""
+def alternatives(cfg: Config, X, y, features: list[str], penalty: float) -> pd.DataFrame:
+    """Reweighing, each answer left out, and three answers alone, on the training rows and folds of the model
+    choice (records 0021 and 0027). Without the penalty, unless the name says so."""
     plain = cfg.model.model_copy(update={"type": "logistic_regression"})
     fits = {"no change": (features, fitter(plain, X, features))}
     fits["reweighing"] = (features, reweighed(cfg, X, features))
     for dropped in features:
         rest = [c for c in features if c != dropped]
         fits[f"without {dropped}"] = (rest, fitter(plain, X, rest))
+    fits["three answers"] = (THREE, fitter(plain, X, THREE))
+    fits[f"three answers, penalty {penalty:g}"] = (THREE, fitter(plain, X, THREE, penalty))
     rows = {}
     for name, (columns, fit) in fits.items():
         proba = unseen(cfg, X, y, columns, fit)
         audit = fairness_audit(X, y, proba, cfg.costs.threshold)
         rows[name] = {
             "cost": mean_cost_per_row(y, proba, cfg.costs.threshold, cfg.costs).mean(),
+            "roc_auc": np.mean([roc_auc_score(y, one) for one in proba.T]),
             "ratio": attribute_ratio(audit, "age", "ratio"),
             "ratio_if_good": attribute_ratio(audit, "age"),
         }
@@ -163,10 +251,14 @@ def draw(path: Path, theme: str, y, proba, cfg: Config) -> None:
         fig.savefig(path, transparent=True, metadata={"Date": None})
 
 
-def main() -> None:
-    cfg = load_config()
+def run(
+    params: str | Path = "params.yaml",
+    selection: str | Path = "dist/selection.json",
+    images: str | Path = "docs/img",
+) -> None:
+    cfg = load_config(params)
     split, _, sha, df = load_split(cfg)
-    kind, penalty = chosen_model("dist/selection.json", cfg, sha)
+    kind, penalty = chosen_model(selection, cfg, sha)
     if kind != "logistic_regression":
         raise SystemExit(f"this report describes a released logistic regression, and {kind} was chosen")
     X, y = df[COLUMNS], (df[TARGET] == POSITIVE).astype(int)
@@ -174,6 +266,25 @@ def main() -> None:
     table = policies(cfg, split, safe, penalty)
     print(f"Decision policies on the {len(split[3])} held-out rows\n{table.to_string()}")
     print(f"Best policy without a model, which the gate must beat: {trivial_cost(split[3], cfg.costs):.3f}\n")
+
+    plain = cfg.model.model_copy(update={"type": kind})
+    X_train, y_train = split[0], split[2]
+    proba = unseen(cfg, X_train, y_train, safe, fitter(plain, X_train, safe, penalty))
+    table, limit = review_costs(cfg, y_train, proba)
+    print(
+        "Cost per applicant if a review costs r, and g more for a good applicant (training rows, out of fold)"
+    )
+    print(f"{table.to_string(float_format='{:.3f}'.format)}\nThe released model is {limit}\n")
+    table = base_rates(cfg, y_train, proba).to_string(float_format="{:.3f}".format)
+    print(f"Cost per applicant for other shares of bad applicants, r = 0 and g = 1\n{table}\n")
+    target = cfg.fairness.target_ratio
+    found = ratio_interval(X_train, y_train, proba, cfg.costs.threshold, target)
+    print(
+        f"Approval ratio by age among good applicants: {found['ratio']:.3f}, "
+        f"95% interval {found['low']:.2f} to {found['high']:.2f}\n"
+        f"It is {target:.2f} or more in {found['target or more']:.0%} of {RESAMPLES} resamples of the "
+        "applicants. The model is not refitted.\n"
+    )
     print(f"Stability over {SPLITS} random splits\n{stability(cfg, X, y, safe, penalty).to_string()}\n")
     versions = {
         f"all {len(COLUMNS)} columns": (COLUMNS, None),
@@ -184,12 +295,21 @@ def main() -> None:
     print(f"Protected attributes\n{table.to_string()}")
     for name, version in versions.items():
         print(f"\nDecisions by group, {name}\n{by_group(cfg, X, y, *version).to_string()}")
-    table = alternatives(cfg, split[0], split[2], safe).round(3)
-    print(f"\nOther ways to narrow the gap by age, on the training rows\n{table.to_string()}")
-    plain = cfg.model.model_copy(update={"type": kind})
+    table = alternatives(cfg, X_train, y_train, safe, penalty).round(3)
+    print("\nReweighing, each answer left out, and three answers alone, on the training rows")
+    print(table.to_string())
     proba = unseen(cfg, X, y, safe, fitter(plain, X, safe, penalty))
     for theme in THEMES:
-        draw(Path(f"docs/img/cost-{theme}.svg"), theme, y, proba, cfg)
+        draw(Path(images) / f"cost-{theme}.svg", theme, y, proba, cfg)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split(":")[0])
+    parser.add_argument("--params", default="params.yaml")
+    parser.add_argument("--selection", default="dist/selection.json")
+    parser.add_argument("--images", default="docs/img", help="write the chart into this folder")
+    args = parser.parse_args()
+    run(args.params, args.selection, args.images)
 
 
 if __name__ == "__main__":

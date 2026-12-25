@@ -42,6 +42,10 @@ RUN = {
     "registered": True,
     "promoted": True,
     "reason": "first to pass",
+    "saving_over_no_model": {
+        "training": {"saving": 0.14275, "low": 0.0641, "high": 0.2168, "confidence": 0.9998},
+        "held_out": {"saving": 0.03, "low": -0.175, "high": 0.215, "confidence": 0.619},
+    },
     "fairness": [GROUP],
     "calibration_warnings": ["age under 26: observed bad rate 0.432 is 2.29 standard errors above"],
 }
@@ -71,6 +75,13 @@ Text, and then the table.
 |---|---|---|---|---|
 | Logistic regression, penalty 0.3 | 0.736 | 0.148 | 0.670 | registered, promoted: first to pass |
 
+## Evidence for the cost gate (`make pipeline`)
+
+| Rows | Saving | Low | High | Confidence |
+|---|---|---|---|---|
+| Training rows, out of fold | 0.143 | 0.064 | 0.217 | 0.9998 |
+| Held-out rows | 0.030 | -0.175 | 0.215 | 0.62 |
+
 ## Approval and calibration by group (`make pipeline`)
 
 | Group | Size | Rate | Ratio | Good | Rate | Ratio | Predicted | Observed |
@@ -96,6 +107,8 @@ def test_results_that_match_the_run_pass():
     [
         ("| 0.558 | 0.010 | 0.022 | yes", "| 0.559 | 0.010 | 0.022 | yes", "Model choice: .*'0.559' there"),
         ("| 0.670 |", "| 0.671 |", "Release: .*'0.671' there"),
+        ("| 0.215 | 0.62 |", "| 0.215 | 0.99 |", "cost gate: .*'0.99' there"),
+        ("| Held-out rows |", "| Other rows |", "'Held-out rows' is not in RESULTS.md"),
         ("| 0.767 |", "|  |", "Penalty choice: .*'' there"),
         ("too small | yes", "0.800 | yes", "Penalty choice: .*'0.800' there"),
         ("| 146 | 0.317", "| 147 | 0.317", "group: .*'147' there"),

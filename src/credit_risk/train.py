@@ -28,8 +28,10 @@ from .evaluate import (
     failed_gates,
     fairness_audit,
     fairness_warnings,
+    mean_cost_per_row,
     metrics,
     out_of_fold,
+    saving_over_no_model,
 )
 from .explain import answer_distributions, typical_applicant
 from .monitor import build_reference
@@ -139,16 +141,25 @@ def run(
         # have too few applicants under 26. The result is a warning and not a gate.
         fit = fitter(cfg.model, X_train, features, penalty)
         folds = (cfg.selection.folds, cfg.selection.repeats, cfg.data.random_state)
-        audit = fairness_audit(
-            X_train, y_train, out_of_fold(fit, X_train[features], y_train, *folds), threshold
-        )
+        unseen = out_of_fold(fit, X_train[features], y_train, *folds)
+        audit = fairness_audit(X_train, y_train, unseen, threshold)
         warnings = fairness_warnings(audit, cfg.fairness.target_ratio, penalty is not None)
         misfits = calibration_warnings(audit)
 
         model = fit(X_train[features], y_train)
         proba = model.predict_proba(X_test[features])[:, 1]
         scores = metrics(y_test, proba, threshold, cfg.costs)
+        saving = {
+            "training": saving_over_no_model(
+                y_train, mean_cost_per_row(y_train, unseen, threshold, cfg.costs), cfg.costs
+            ),
+            "held_out": saving_over_no_model(
+                y_test, cost_per_row(y_test, proba, threshold, cfg.costs), cfg.costs
+            ),
+        }
         mlflow.log_metrics(scores)
+        for rows, values in saving.items():
+            mlflow.log_metrics({f"vs_no_model_{rows}_{k}": v for k, v in values.items()})
         mlflow.log_table(audit, "fairness_audit.json")
 
         # Everything serving needs travels inside the model: threshold, features, drift reference, and
@@ -179,11 +190,14 @@ def run(
         result |= {"registered": False, "promoted": False, "version": None}
         result |= {
             "penalty": penalty,
+            "saving_over_no_model": saving,
             "fairness_warnings": warnings,
             "calibration_warnings": misfits,
             "fairness": json.loads(audit.to_json(orient="records")),
         }
-        failures = failed_gates(scores, cfg.gates)
+        # The gate uses the training rows: 200 held-out rows are too few to show a saving of this size.
+        checked = scores | {"saving_confidence": saving["training"]["confidence"]}
+        failures = failed_gates(checked, cfg.gates)
         mlflow.set_tag("gate", "failed" if failures else "passed")
         mlflow.set_tag("fairness_warnings", "; ".join(warnings) or "none")
         mlflow.set_tag("calibration_warnings", "; ".join(misfits) or "none")
@@ -229,6 +243,12 @@ def main() -> None:
         f"{result['model']}: {state}. {result['reason']}\n"
         f"  roc_auc {result['roc_auc']:.3f}  brier_skill {result['brier_skill']:.3f}  "
         f"cost {result['cost']:.3f} (no model: {result['trivial_cost']:.3f})"
+    )
+    training, held_out = (result["saving_over_no_model"][rows] for rows in ("training", "held_out"))
+    print(
+        f"  saving over no model: {training['saving']:.3f} out of fold "
+        f"(confidence {training['confidence']:.2f}), {held_out['saving']:.3f} held out "
+        f"(confidence {held_out['confidence']:.2f})"
     )
     for warning in result["fairness_warnings"] + result["calibration_warnings"]:
         print(f"  warning: {warning}")

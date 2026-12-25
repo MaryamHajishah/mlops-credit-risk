@@ -1,6 +1,6 @@
 # ML Test Score
 
-An assessment of version 1.0.0 against the 28 tests of [The ML Test Score](https://research.google.com/pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf) (Breck, Cai, Nielsen, Salib and Sculley, 2017). The project made it itself on 25 December 2026. Nobody outside the project has checked it.
+An assessment of version 1.1.0 against the 28 tests of [The ML Test Score](https://research.google.com/pubs/archive/aad9f93b86b7addfea4c419b9100c6cdd26cacea.pdf) (Breck, Cai, Nielsen, Salib and Sculley, 2017). The project made it itself on 25 December 2026. Nobody outside the project has checked it.
 
 ## How it is scored
 
@@ -19,7 +19,7 @@ A test that needs live traffic or repayment outcomes is not applicable, because 
 
 | Section | Points |
 |---|---|
-| Features and data | 3 |
+| Features and data | 3.5 |
 | Model development | 2.5 |
 | ML infrastructure | 4.5 |
 | Monitoring | 3 |
@@ -34,7 +34,7 @@ The result is close. Model development is above 2 only because of the half point
 | Test | Verdict | Points | Evidence |
 |---|---|---|---|
 | Data 1: Feature expectations are captured in a schema | automated | 1 | [schema.py](../src/credit_risk/schema.py) lists every column with its accepted values. [validate.py](../src/credit_risk/validate.py) checks it before each training, and [test_data.py](../tests/test_data.py) checks the checks |
-| Data 2: All features are beneficial | not done | 0 | `make audit` leaves out one input at a time, but [RESULTS.md](../RESULTS.md#penalty-choice-make-pipeline) shows only 2 of the 17. One of them, housing, makes the decisions slightly cheaper when it is left out, so the answer may well be no |
+| Data 2: All features are beneficial | by hand | 0.5 | The paper asks for the value each feature adds, and names leaving out one at a time as a way to measure it. `make audit` does that for all 17, and [RESULTS.md](../RESULTS.md#what-each-answer-adds-make-audit) has the table. A person starts it, so this is not the full point. The result is not good: ten of the 17 can be left out, one at a time, without a higher cost |
 | Data 3: No feature's cost is too much | not done | 0 | All 17 answers come from one form. What each of them costs to collect or to keep was never looked at |
 | Data 4: Features adhere to meta-level requirements | automated | 1 | Settings that let a protected attribute in are refused ([config.py](../src/credit_risk/config.py)), and so is a model that needs one (`test_a_model_that_needs_protected_attributes_is_not_served` in [test_serve.py](../tests/test_serve.py)) |
 | Data 5: The data pipeline has appropriate privacy controls | not done | 0 | Parts exist: no applicant row is committed or stored in a model, errors do not repeat a value, and only its owner can read a new prediction log. There is no retention rule for that log and no way to delete one person from it or from a model |
@@ -60,7 +60,7 @@ The result is close. Model development is above 2 only because of the half point
 | Infra 1: Training is reproducible | automated | 1 | `train` in [ci.yml](../.github/workflows/ci.yml) trains from scratch and fails if a number differs from RESULTS.md ([check_results.py](../scripts/check_results.py)). It compares the decimals shown there, and not the model files bit by bit |
 | Infra 2: Model specs are unit tested | automated | 1 | [test_penalty.py](../tests/test_penalty.py), [test_select.py](../tests/test_select.py) and [test_config.py](../tests/test_config.py) |
 | Infra 3: The ML pipeline is integration tested | automated | 1 | CI runs it on the real data, from the download to answers from a Kubernetes cluster |
-| Infra 4: Model quality is validated before serving | automated | 1 | Gates on ranking, probabilities and cost, then a comparison with the champion ([test_train.py](../tests/test_train.py)) |
+| Infra 4: Model quality is validated before serving | automated | 1 | Gates on ranking, probabilities and cost, then a comparison with the champion ([test_train.py](../tests/test_train.py)). In CI the champion is the released model ([test_restore.py](../tests/test_restore.py)) |
 | Infra 5: The model is debuggable | by hand | 0.5 | For one applicant, [explain.py](../src/credit_risk/explain.py) gives the effect of each answer on the log-odds, and [RESULTS.md](../RESULTS.md#reasons) works through an example. There is no tool that shows each step |
 | Infra 6: Models are canaried before serving | not done | 0 | CI loads the exact model into the image and scores a made-up applicant, and the service does the same before it takes a new champion. Both find a model that does not fit the serving code. No model ever gets a small share of live traffic first |
 | Infra 7: Serving models can be rolled back | not done | 0 | Partly covered. CI runs the command of the [README](../README.md#how-a-model-gets-released) against a running API, which then serves version 1 again (`test_the_roll_back_command_of_the_readme` in [test_serve.py](../tests/test_serve.py)). The Kubernetes deployment uses an image with the model inside, which that command does not change. Going back to an earlier image was never tried, and the paper asks operators to practise |
@@ -79,4 +79,4 @@ The result is close. Model development is above 2 only because of the half point
 
 ## What would raise it
 
-In this order: a review by a second person (Model 1), a tried roll back of the deployed image (Infra 7), a table of all 17 inputs (Data 2), and the age of the served model in `/metrics` (Monitor 4).
+In this order: a review by a second person (Model 1), a tried roll back of the deployed image (Infra 7), and the age of the served model in `/metrics` (Monitor 4).

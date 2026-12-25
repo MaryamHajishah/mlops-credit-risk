@@ -2,7 +2,8 @@
 
 Every number is compared to the decimals shown. A missing table, row or cell is a failure, not a pass.
 
-Usage: python scripts/check_results.py    (after `make pipeline`, on an empty registry)
+Usage: python scripts/check_results.py    (in CI, after the released model was restored as the champion and
+`make pipeline` ran. A first local run has no champion, so its outcome differs)
 """
 
 import json
@@ -14,6 +15,7 @@ NAMES = {
     "logistic_regression": "Logistic regression",
     "gradient_boosting": "Gradient boosting",
 }
+SAVINGS = {"training": "Training rows, out of fold", "held_out": "Held-out rows"}
 GROUPS = {"age": "Age ", "foreign_worker": "Foreign worker: ", "personal_status": "Personal status: "}
 
 
@@ -47,6 +49,7 @@ def expected(choice: dict, runs: list[dict]) -> dict[str, dict[str, list]]:
             for p in choice["penalties"]
         },
         "Release": {},
+        "Evidence for the cost gate": {},
         "Approval and calibration by group": {},
         "Calibration warnings": {},
     }
@@ -58,6 +61,10 @@ def expected(choice: dict, runs: list[dict]) -> dict[str, dict[str, list]]:
         outcome = f"{state}: {run['reason']}"
         row = [*cells(run, "roc_auc", "brier_skill", "cost"), outcome]
         tables["Release"][NAMES[run["model"]] + penalty] = row
+        for rows, saving in run["saving_over_no_model"].items():
+            tables["Evidence for the cost gate"][SAVINGS[rows]] = cells(
+                saving, "saving", "low", "high", "confidence"
+            )
         for g in run["fairness"]:
             keys = ("n", "approval_rate", "ratio", "n_good", "approval_rate_if_good", "ratio_if_good")
             row = cells(g, *keys, "predicted_risk", "bad_rate")
