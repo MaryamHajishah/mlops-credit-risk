@@ -12,12 +12,15 @@ ModelType = Literal["baseline", "logistic_regression", "gradient_boosting"]  # f
 
 
 class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    """No unknown key, no nan or infinity (every comparison with nan is false, so it would switch a gate
+    off), and the same checks when a value is replaced later, as `--model` does."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, validate_assignment=True)
 
 
 class Data(_Strict):
     path: Path
-    sha256: str | None = None
+    sha256: str | None = Field(None, pattern="^[0-9a-f]{64}$")  # an empty text would skip the check
     test_size: float = Field(gt=0, lt=1)
     random_state: int
 
@@ -36,13 +39,27 @@ class Features(_Strict):
         return exclude
 
 
+class LogisticRegression(_Strict):
+    """Only settings that the fit with a penalty keeps to as well (penalty.py). It would ignore any other,
+    such as class_weight, while the run records it."""
+
+    C: float = Field(1.0, gt=0)
+    max_iter: int = Field(1000, ge=1)  # the fit with a penalty has its own limit and fails if it is reached
+
+
+class GradientBoosting(_Strict):
+    n_estimators: int = Field(100, ge=1)
+    learning_rate: float = Field(0.1, gt=0)
+    max_depth: int = Field(3, ge=1)
+
+
 class Model(_Strict):
     type: ModelType
-    logistic_regression: dict = {}
-    gradient_boosting: dict = {}
+    logistic_regression: LogisticRegression = LogisticRegression()
+    gradient_boosting: GradientBoosting = GradientBoosting()
 
     def hyperparameters(self) -> dict:
-        return {} if self.type == "baseline" else getattr(self, self.type)
+        return {} if self.type == "baseline" else getattr(self, self.type).model_dump()
 
 
 class Selection(_Strict):
@@ -71,8 +88,8 @@ class Costs(_Strict):
 
 
 class Gates(_Strict):
-    min_roc_auc: float
-    min_brier_skill: float
+    min_roc_auc: float = Field(ge=0, le=1)
+    min_brier_skill: float = Field(le=1)
 
 
 class Fairness(_Strict):

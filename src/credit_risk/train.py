@@ -51,9 +51,9 @@ def build_model(cfg: Model, features: list[str]) -> Pipeline:
     if cfg.type == "baseline":
         estimator = DummyClassifier(strategy="prior")
     elif cfg.type == "logistic_regression":
-        estimator = LogisticRegression(**cfg.logistic_regression)
+        estimator = LogisticRegression(**cfg.hyperparameters())
     else:
-        estimator = GradientBoostingClassifier(random_state=0, **cfg.gradient_boosting)
+        estimator = GradientBoostingClassifier(random_state=0, **cfg.hyperparameters())
     return Pipeline([("preprocess", preprocess), ("model", estimator)])
 
 
