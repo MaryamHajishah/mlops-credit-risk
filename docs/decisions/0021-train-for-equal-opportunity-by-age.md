@@ -66,3 +66,5 @@ Why the other options were refused:
 
 * N. Kozodoi, J. Jacob and S. Lessmann, "Fairness in Credit Scoring: Assessment, Implementation and Profit Implications", 2022, https://arxiv.org/abs/2103.01907
 * T. Gillis, V. Meursault and B. Ustun, "Operationalizing the Search for Less Discriminatory Alternatives in Fair Lending", FAccT 2024, https://facctconference.org/static/papers24/facct24-27.pdf
+
+Added on 2026-12-25: one claim above is wrong, and one cost is missing. Equal approval rates among good applicants and calibration can both hold when the bad rates differ. Example: each group has 9 good and 1 bad applicant at a score of 0.10. Above the threshold, group A has 9 good and 3 bad at 0.25, and group B 9 good and 9 bad at 0.50. Every score is calibrated, and both groups approve half of their good applicants. Here the penalty itself moves the predicted risk. It also raises the share of bad applicants under 26 who are approved, from 0.119 to 0.171 of 63 people.
