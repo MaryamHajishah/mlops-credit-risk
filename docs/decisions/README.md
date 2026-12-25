@@ -27,3 +27,4 @@ A record starts as proposed and becomes accepted when its decision is made. An a
 | [0021](0021-train-for-equal-opportunity-by-age.md) | Train for equal opportunity by age, and publish the gap that remains | accepted |
 | [0022](0022-use-a-synthetic-input-example.md) | Use a synthetic applicant as the MLflow input example, and only for that | accepted |
 | [0023](0023-leave-access-control-to-a-gateway.md) | Leave authentication and rate limits to a gateway, and say so | accepted |
+| [0024](0024-warn-about-calibration-by-group.md) | Warn when the predicted risk of a group does not fit the observed risk | accepted |
