@@ -6,6 +6,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 from sklearn.pipeline import Pipeline
 
+import credit_risk.registry as registry
 import credit_risk.select as select
 import credit_risk.train as train
 from conftest import release as run
@@ -174,6 +175,18 @@ def test_a_clearly_better_model_replaces_the_champion(workspace, edit):
     assert second["promoted"] and champion() == second["version"] == "2"
     tags = MlflowClient().get_model_version(NAME, "2").tags
     assert "beats champion v1" in tags["decision"]
+
+
+def test_the_share_of_resamples_in_the_settings_decides(workspace, monkeypatch):
+    """Just under promotion.min_confidence is refused, and exactly that share is enough."""
+    first, compare = run(workspace), registry.paired_bootstrap
+    assert load_config(workspace).promotion.min_confidence == 0.90
+    for confidence, outcome, winner in ((0.8999, "refused", "1"), (0.90, "promoted", "3")):
+        fixed = {"confidence": confidence}
+        monkeypatch.setattr(registry, "paired_bootstrap", lambda *a, fixed=fixed: compare(*a) | fixed)
+        assert run(workspace)["outcome"] == outcome
+        assert champion() == winner
+    assert first["version"] == "1"
 
 
 def test_the_champion_is_scored_again_on_the_current_test_rows(workspace, edit):

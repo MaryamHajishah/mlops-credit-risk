@@ -21,7 +21,7 @@ from .scores import positive_scores
 YOUNG = 26  # the audit compares applicants under this age with the others
 MIN_GROUP = 50  # a rate over fewer applicants is too uncertain to judge
 CALIBRATION_LIMIT = (
-    1.96  # standard errors between the observed and the predicted risk of a group (record 0024)
+    1.96  # standard errors between the observed and the predicted risk of a group (decision 5)
 )
 
 
@@ -168,7 +168,7 @@ def paired_bootstrap(champion_cost, challenger_cost, n: int = 5000, seed: int = 
     Both models are scored on the same rows, so resampling their per-row difference keeps the pairing.
     A tie counts as no improvement, so a copy of the champion gets a confidence of 0. `confidence` is the
     share of the resamples with a positive saving, for these rows and these two fitted models. It is no
-    probability that the saving is real: it does not know how the models were chosen (record 0030).
+    probability that the saving is real: it does not know how the models were chosen (decision 1).
     """
     saving = np.asarray(champion_cost, dtype=float) - np.asarray(challenger_cost, dtype=float)
     if saving.ndim != 1 or not len(saving) or not np.isfinite(saving).all():
@@ -197,7 +197,7 @@ def fairness_audit(applicants: pd.DataFrame, y, proba, threshold: float) -> pd.D
     also changes who is approved and does not repay.
 
     Only groups that the data records. Sex cannot be recovered from personal status, because one of its
-    four codes covers people of both sexes, so no group by sex may be derived here (record 0018).
+    four codes covers people of both sexes, so no group by sex may be derived here (decision 5).
     """
     proba = np.asarray(proba).reshape(len(applicants), -1)
     approved, risk = (proba < threshold).mean(axis=1), proba.mean(axis=1)
@@ -243,13 +243,13 @@ def fairness_audit(applicants: pd.DataFrame, y, proba, threshold: float) -> pd.D
 
 def attribute_ratio(audit: pd.DataFrame, attribute: str, column: str = "ratio_if_good") -> float:
     """The lowest group rate divided by the highest, so never above 1, or nan when one of the groups is too
-    small to judge. audit.ratio_interval has a direction instead: under 26 divided by the others."""
+    small to judge."""
     ratios = audit.loc[audit["attribute"] == attribute, column]
     return float("nan") if ratios.isna().any() else float(ratios.min())
 
 
 def fairness_warnings(audit: pd.DataFrame, target: float, searched: bool) -> list[str]:
-    """Every judged ratio below the target. They are published and never block a release (record 0021)."""
+    """Every judged ratio below the target. They are published and never block a release (decision 5)."""
     warnings = []
     for row in audit.to_dict("records"):
         for column, who in (("ratio", "applicants"), ("ratio_if_good", "good applicants")):
@@ -264,7 +264,7 @@ def fairness_warnings(audit: pd.DataFrame, target: float, searched: bool) -> lis
 
 
 def calibration_warnings(audit: pd.DataFrame) -> list[str]:
-    """Every judged group whose observed bad rate is far from its mean predicted risk (record 0024).
+    """Every judged group whose observed bad rate is far from its mean predicted risk (decision 5).
 
     A screen, not a proof: each group is tested by itself, so about one well calibrated group in twenty is
     flagged by chance. The warnings are published and never block a release."""

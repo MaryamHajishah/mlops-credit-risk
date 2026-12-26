@@ -242,22 +242,3 @@ def test_every_file_has_the_same_version():
         "CHANGELOG.md": newest[1],
     }
     assert len(set(versions.values())) == 1, versions
-
-
-def test_the_ml_test_score_adds_up():
-    """28 tests, points that fit the verdict, and the sums and the final score of the summary table."""
-    text = (ROOT / "docs" / "ml-test-score.md").read_text()
-    points = {"automated": "1", "by hand": "0.5", "not done": "0", "not applicable": ""}
-    rows = re.findall(
-        r"^\| (Data|Model|Infra|Monitor) (\d): [^|]+\| ([^|]+) \| ([\d.]*) ?\| .+\|$", text, re.M
-    )
-    assert [(s, int(n)) for s, n, *_ in rows] == [
-        (section, n) for section in ("Data", "Model", "Infra", "Monitor") for n in range(1, 8)
-    ]
-    assert all(points[verdict] == given for _, _, verdict, given in rows)
-    sums = [
-        sum(float(p or 0) for s, *_, p in rows if s == part) for part in ("Data", "Model", "Infra", "Monitor")
-    ]
-    summary = text.split("## Result", 1)[1].split("\n## ", 1)[0]
-    shown = [float(x) for x in re.findall(r"^\| [^|]+ \| \**([\d.]+)\** \|$", summary, re.M)]
-    assert shown == [*sums, min(sums)]

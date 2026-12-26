@@ -8,15 +8,16 @@ SELECTION ?= dist/selection.json
 MODEL ?= dist/model
 MANIFEST ?= dist/manifest.json
 
-.PHONY: install demo data train pipeline audit ui serve test lint export image smoke kind
+.PHONY: install demo data train pipeline audit ui serve test faults lint export image smoke kind
 
 install:   ; uv sync --locked --all-extras                        # create .venv from uv.lock, as CI does
-demo:      ; uv run --locked python -m credit_risk.demo           # a weaker model loses, on made-up data
+demo:      ; uv run --locked python -m credit_risk.demo           # a weaker model loses and a better one wins
 data:      ; uv run python -m credit_risk.data                    # download and fingerprint the dataset
 train:     ; uv run python -m credit_risk.train                   # an experiment: logged, never released
 ui:        ; uv run mlflow ui --backend-store-uri $(MLFLOW_TRACKING_URI)
 serve:     ; uv run uvicorn credit_risk.serve:app
 test:      ; uv run pytest -q
+faults:    ; uv run python scripts/planted_faults.py              # plant twelve faults: the tests must see each one
 lint:      ; uv run ruff check . && uv run ruff format --check . && uvx $(ZIZMOR) --offline .github  # workflow security
 
 pipeline:                                                         # choose a model, then release it if it is better
@@ -27,7 +28,7 @@ pipeline:                                                         # choose a mod
 export:                                                           # champion -> dist/model, and its manifest
 	uv run python -m credit_risk.export --dst $(MODEL) --runs $(RUNS) --manifest $(MANIFEST)
 
-audit:                                                            # the exported model, then its development
+audit:                                                            # the exported model against no model
 	uv run python -m credit_risk.audit --model $(MODEL) --selection $(SELECTION)
 
 image: export                                                     # image with the champion inside

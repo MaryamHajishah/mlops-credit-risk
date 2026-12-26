@@ -35,11 +35,11 @@ python3 scripts/deploy.py EARLIER_IMAGE
 
 The script gives each image a tag made from its ID, so Kubernetes has to replace the pods, and then checks the image and the model run of every replica.
 
-**Not verified yet.** The script is tested against a stand-in for the cluster. The `image` job of CI has a step that rolls out one image, replaces it and goes back, on a local cluster (kind). Until that step has passed on `main`, count this way back as untried.
+CI does this on a local cluster (kind) in the `image` job: it rolls out one image, replaces it and goes back. That passed on `main` on 25 December 2026 ([run 51845653645](https://github.com/MaryamHajishah/mlops-credit-risk/actions/runs/51845653645)). It has not been tried on a cloud or multi-node cluster.
 
 ## Check for drift
 
-This compares the latest 400 predictions of the latest roll-out with the training data. The log holds what applicants answered, and [nothing deletes it](api-security.md#personal-data-in-the-prediction-log).
+This compares the latest 400 predictions of the latest roll-out with the training data. The log holds what applicants answered, and [nothing deletes it](../SECURITY.md#prediction-log).
 
 ```bash
 PREDICTION_LOG=predictions.jsonl make serve                      # terminal 1

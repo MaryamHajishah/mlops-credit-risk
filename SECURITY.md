@@ -1,13 +1,23 @@
 # Security policy
 
-Only the newest release is supported. Report a vulnerability in the [Security tab](https://github.com/MaryamHajishah/mlops-credit-risk/security) with "Report a vulnerability", not in a public issue. The service itself is assessed in [docs/api-security.md](docs/api-security.md).
+Only the newest release is supported. Report a vulnerability in the [Security tab](https://github.com/MaryamHajishah/mlops-credit-risk/security) with "Report a vulnerability", not in a public issue.
+
+## Do not expose the service
+
+The API answers everyone who can reach its port. It has no login, no rate limit and no encryption, and `/metrics` and `/docs` are on the same port as `/predict`. Put a gateway that adds these in front of it. This repository does not contain one.
+
+The service checks what it is sent, and not who sends it. It refuses unknown fields, protected attributes, wrong types and bodies over 16 KiB, and its errors never repeat a value. Nothing notices someone who tries many variants until one is approved.
+
+### Prediction log
+
+`PREDICTION_LOG` is off by default. When it is on, each line has the 17 answers of one applicant with the decision, the reasons and the time. Only the user that runs the service can read a new file. The log is not encrypted or rotated, and nothing deletes old lines, so settle that before you switch it on.
 
 ## Container image policy
 
 - CI blocks any HIGH or CRITICAL vulnerability that has a fixed version. The fix is a rebuild or a dependency update.
-- An exception is allowed only in `.trivyignore.yaml`, with a `statement`, an `expired_at` date at most 30 days ahead and a decision record.
-- The base image is pinned by digest, and the build then installs Debian updates, so two builds of one commit can differ. The signed package list (SBOM) records what shipped ([record 0001](docs/decisions/0001-apply-debian-updates-at-image-build.md)).
-- Every action is pinned to a full commit SHA, because a tag can be moved to other code ([record 0011](docs/decisions/0011-pin-and-sign-the-supply-chain.md)).
+- An exception is allowed only in `.trivyignore.yaml`, with a `statement`, an `expired_at` date at most 30 days ahead and an entry in the [decisions](docs/decisions.md).
+- The base image is pinned by digest, and the build then installs Debian updates, so two builds of one commit can differ. The signed package list (SBOM) records what shipped.
+- Every action is pinned to a full commit SHA, because a tag can be moved to other code.
 - Dependabot proposes updates weekly, only for releases at least 7 days old. Its alerts and security updates are on, and security updates do not wait 7 days.
 - CodeQL searches the code for security problems. It blocks nothing: a person reads the findings.
 
