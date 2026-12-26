@@ -1,72 +1,136 @@
-# Releasing a model safely
+# Credit risk MLOps pipeline
 
-A rejected credit model once appeared in this pipeline's release report. This demo makes one challenger lose and another win. Each time it checks that the exported model, the API and the audit all identify the same winner. The service recommends approval or review. It has no review queue and is unsuitable for lending.
+[![CI](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)
 
-You need [uv](https://docs.astral.sh/uv/), git and make:
+This project trains a credit risk model, serves it as an API, and decides automatically whether a newly trained model is good enough to replace the one in use.
+
+You send the API a loan application. It answers `approve` or `review` (a person should look at it), with the probability of default and the main reasons. The model is a simple example. Most of the work is in the pipeline around it: testing, releasing, monitoring and rolling back.
+
+## Why
+
+A retrained model is not always a better one. If a pipeline always ships the latest model, users can end up with a worse one. Reports can be wrong too: an early version of this project rejected a weak model, and then showed that model's numbers in the release report as if it had been released.
+
+This pipeline is built to prevent both problems:
+
+- A new model replaces the current one only if its mistakes cost less on the same test data.
+- The release report is written from the exported model file, and CI checks that the running API uses that same model.
+
+## How it works
+
+```mermaid
+flowchart LR
+    train[Train a<br>new model] --> better{Better than<br>the current<br>model?}
+    better -- yes --> replace[Accepted:<br>it takes over]
+    better -- no --> keep[Rejected: the<br>current one stays]
+    replace --> image[Docker image:<br>scanned, tested,<br>signed]
+    keep --> image
+    image --> api[API]
+```
+
+"Better" means that its mistakes cost less. Approving someone who does not repay costs 5, and sending a good applicant to review costs 1.
+
+| Step | What happens | Tools |
+|---|---|---|
+| Check the data | The file must match a known fingerprint and the expected columns and values | pandera |
+| Train | Three candidates are compared with cross-validation, and every run is recorded | scikit-learn, MLflow |
+| Compare | Both models decide on the same 200 test applicants. The new one must be cheaper in at least 90% of random resamples of them | NumPy, MLflow model registry |
+| Package | The chosen model goes into an image, which is scanned for vulnerabilities and signed | Docker, Trivy, GitHub Actions |
+| Serve | The API gives a decision with reasons, and exposes metrics | FastAPI, Prometheus |
+| Deploy | Images can be rolled out and rolled back | Kubernetes |
+| Monitor | A report shows when new applications look different from the training data | NumPy (PSI) |
+
+## Quick start
+
+You need git, make and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/MaryamHajishah/mlops-credit-risk && cd mlops-credit-risk
+git clone https://github.com/MaryamHajishah/mlops-credit-risk
+cd mlops-credit-risk
 make install demo
 ```
 
-```text
-2. A challenger, without the answer `status`, tries to replace it.
-                     challenger: REFUSED                 winner: stays released
-   version           v2                                  v1
-   held-out cost     0.425                               0.275
+The demo trains three models on made-up applicants and shows both outcomes:
 
-   does not beat champion v1: saves -0.150 per applicant, in 0.01 of the resamples (needs 0.90)
-   Export, manifest, audit and live API name the same winner. 120 of 120 live decisions match.
+| Model | What is different | Cost per applicant | Decision |
+|---|---|---|---|
+| 1 | The first model | 0.275 | Released |
+| 2 | One important answer is missing | 0.425 | Rejected, model 1 stays |
+| 3 | Better training settings | 0.167 | Accepted, replaces model 1 |
 
-3. Another challenger, with every answer and not held back, tries the same.
-                     before: REPLACED                    challenger: ACCEPTED
-   version           v1                                  v3
-   held-out cost     0.275                               0.167
+After each comparison it checks that the exported file, the release report, the audit and the live API all name the same model. If one of them disagrees, the demo fails.
 
-   beats champion v1: saves +0.108 per applicant, in 1.00 of the resamples (needs 0.90)
-   Export, manifest, audit and live API name the same winner. 120 of 120 live decisions match.
-```
+To run the whole pipeline on the real data, use `make data pipeline export` and then `make serve`.
 
-The applicants are made up. Nothing is downloaded except the Python packages, and the command fails if anything disagrees. `make faults` plants twelve faults, one at a time, and fails if the tests miss one. This project really had seven of them. The other five are new and attack the main claim.
+## Use the API
 
-[![CI](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MaryamHajishah/mlops-credit-risk/actions/workflows/ci.yml)
-
-## How a model gets released
-
-1. The data must match its fingerprint. A model type and a fairness penalty are chosen on 800 training rows.
-2. The model must pass fixed [checks](params.yaml), then cost less than the model in use, on the same applicants.
-3. If it is refused, the old files stay as they are, byte for byte.
-4. The winner is opened again from its exported file. The release manifest, the audit and the summary in CI describe that file, never the last training run.
-5. [CI](.github/workflows/ci.yml) builds, scans and tests an image with the winner inside, then signs and publishes it from `main`.
-
-Plain `make train` is an experiment and releases nothing. Promotion, roll back and drift are in the [runbook](docs/runbook.md).
-
-## Ask the released model
+Start the released model:
 
 ```bash
 docker run --rm -p 127.0.0.1:8000:8000 ghcr.io/maryamhajishah/mlops-credit-risk:latest
 ```
 
-In a second terminal, in this folder:
+In a second terminal, from the project folder, send the example application:
 
 ```bash
-curl -s localhost:8000/predict -H 'content-type: application/json' -d @src/credit_risk/example.json
+curl -s localhost:8000/predict \
+  -H 'content-type: application/json' \
+  -d @src/credit_risk/example.json
 ```
 
-For this made-up applicant, version 1 of the model answers `approve` with a default probability of 0.0818, under the threshold of 1/6. Its `model_run_id` is `f29262edbef64e3297861a7735b272b4`. An answer that the model never saw in training, such as the purpose `education`, goes to `review`.
+The answer, shortened:
 
-**Keep it on your own computer.** It has no login, no rate limit and no encryption ([security](SECURITY.md)).
+```json
+{
+  "decision": "approve",
+  "default_probability": 0.0818,
+  "threshold": 0.1667,
+  "model_version": "1",
+  "reasons": [
+    {"feature": "status", "value": "< 0 DM", "effect": 0.0262},
+    {"feature": "number_credits", "value": "2-3", "effect": 0.0242}
+  ]
+}
+```
 
-## What it is worth
+The reasons are the answers that raised this applicant's risk the most. All fields are described at `http://localhost:8000/docs`. The API has no login and no encryption, so run it only on your own computer.
 
-Approving someone who does not repay costs 5, and reviewing a good applicant costs 1. On 200 held-out applicants the released model costs 134, and reviewing everyone 140.
+## How it is tested
 
-That does not show that the model beats no model. Two more bad approvals would erase it, and the 95% interval of the saving per applicant goes from -0.175 to +0.215. Earlier versions used the same rows, and a review of a bad applicant is counted as free.
+- More than 380 automated tests run on every pull request.
+- `make faults` puts twelve bugs into copies of the code, one at a time, and fails if the tests miss one. Seven of them are bugs that this project really had.
+- CI deploys the image to a local Kubernetes cluster, replaces it, rolls it back, and checks the model on every replica each time.
 
-The data is 1,000 German loans from 1973 to 1975, with far more bad ones than in real life. The project is worth reading for its release process, not for its classifier.
+## Results and limitations
 
-## More
+On 200 test applicants the released model costs 0.670 per applicant. Sending everyone to review costs 0.700. With so few applicants the difference could be chance: the 95% interval of the saving goes from -0.175 to +0.215.
 
-[Results](RESULTS.md) · [Model card](MODEL_CARD.md) · [Decisions](docs/decisions.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+- The data is 1,000 German loans from 1973 to 1975. Do not use this model for real lending decisions.
+- Because the test set is small, a new model that is only slightly better is often rejected.
+- Good applicants under 26 are approved less often than older ones, at 0.81 of their rate. The pipeline trains against this gap and warns about it, but a warning does not block a release.
+- Kubernetes was tested on a local cluster, not in the cloud.
 
-Code: [MIT](LICENSE). Data: [South German Credit](https://doi.org/10.24432/C5X89F), CC BY 4.0, downloaded by `make data` and not included.
+All numbers are in the [results](RESULTS.md).
+
+## Project structure
+
+```text
+src/credit_risk/   training, comparison, export, API, monitoring
+scripts/           deployment, checks of the running image, planted bugs
+tests/             automated tests
+deploy/            Kubernetes template
+params.yaml        all settings: costs, minimum checks, model options
+```
+
+## Documentation
+
+- [Model card](MODEL_CARD.md): what the model is for, its data, fairness and limits
+- [Results](RESULTS.md): all the measurements
+- [Decisions](docs/decisions.md): the eight main design choices and their reasons
+- [Runbook](docs/runbook.md): how to release, roll back and check for drift
+- [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+
+## License
+
+The code is under the [MIT license](LICENSE). The data is [South German Credit](https://doi.org/10.24432/C5X89F) (CC BY 4.0). `make data` downloads it, and it is not stored in this repository.
